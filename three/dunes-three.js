@@ -599,6 +599,14 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   };
 
   // Shared TSL height evaluator: identical formula used by positionNode AND Test 10 compute pass.
+  // The surface's slope at a world position (dh/dx, dh/dz), big dunes plus small, from the filtered gradient maps:
+  // smooth across a brink, where the mesh's own facets turn in steps. For add-ons (the wind's shelter).
+  const slopeNode = Fn(([xz]) => {
+    const uvM = uvOf(xz, uMacroOrig, uMacroCell, macro.N);
+    let g = texture(macroGTex, uvM).level(0.0).xy;
+    if (detailGTex) g = g.add(texture(detailGTex, uvOf(xz, uDetailOrig, uDetailCell, detail.N)).level(1.0).xy.mul(texture(macroMTex, uvM).level(0.0).y.mul(uDetailGain)));
+    return g;
+  });
   const sampleHeightNode = Fn(([xz]) => {
     let hm = sampleMacroH(xz);
     if (sampleMorphH) hm = mix(hm, sampleMorphH(xz), uMorphAlpha);
@@ -1402,5 +1410,5 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     };
   }
 
-  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setClumps, walk, setWalker, setTrail, setTrailLife, setTrample, sandDepthAt, sampleHeightNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
+  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setClumps, walk, setWalker, setTrail, setTrailLife, setTrample, sandDepthAt, sampleHeightNode, slopeNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
 }

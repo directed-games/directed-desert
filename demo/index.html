@@ -129,7 +129,7 @@
   <div class="row"><button type="button" class="quiet" id="prints" data-tip="The trail of prints pressed into the sand behind the walker (they fade after a minute or two) and the old, weathered tracks farther off.">Footprints: ON</button></div>
 
   <h3>Wind</h3>
-  <label class="slider"><span>Wind<span class="q" tabindex="0" data-tip="How hard the wind blows. Sand streams off the dune crests as a thin, drifting veil that glows when the sun is behind it: at a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does, the small dunes too; a gale lays a haze of sand over the lee slopes. From a strong wind up the sand also streams along the ground in pale winding streamers, clearest at a low angle and gone in the shelter behind each crest. Each step of the walker kicks up a faint puff of dust that drifts off downwind. Grass, shrubs and trees sway more with it, and footprints fill in sooner: the walker&#39;s trail lasts a minute or two at a breeze, ten to twenty seconds in a gale. All the way left is a still day.">?</span></span><input id="wind" type="range" min="0" max="1.5" step="0.05" value="0.6" /><output id="windOut">breeze</output></label>
+  <label class="slider"><span>Wind<span class="q" tabindex="0" data-tip="How hard the wind blows. Sand streams off the dune crests as a thin, drifting veil that glows when the sun is behind it: at a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does, the small dunes too; a gale lays a haze of sand over the lee slopes; past a gale the air itself fills with sand, the far dunes go, and at the far right it is a full sandstorm with a pale, dim sun (the directed lighting kit only). From a strong wind up the sand also streams along the ground in pale winding streamers, clearest at a low angle and gone in the shelter behind each crest. Each step of the walker kicks up a faint puff of dust that drifts off downwind. Grass, shrubs and trees sway more with it, and footprints fill in sooner: the walker&#39;s trail lasts a minute or two up to a strong wind, under a minute in a gale, a few seconds in a storm. All the way left is a still day; the demo opens in a strong wind.">?</span></span><input id="wind" type="range" min="0" max="3" step="0.05" value="1" /><output id="windOut">strong</output></label>
 
   <h3>Lighting</h3>
   <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
@@ -153,7 +153,7 @@ import { createFootprints } from '../three/dune-tracks.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
-//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..1.5 (0 calm, 0.6 a fresh breeze, 1 strong wind, 1.5 a gale), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..3 (0 calm, 0.6 a fresh breeze, 1 strong wind and the default, 1.5 a gale, 3 a full sandstorm under the directed kit), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -515,26 +515,28 @@ skirtEl.addEventListener('input', () => {
   grass?.setSandSkirts?.(v);
 });
 // One wind for everything that moves: the sand blown off the crests, and how far grass, shrubs and trees sway
-// (at the default, a fresh breeze, they sway as they did before there was a wind control). wind=0..1.5 in the URL.
-// Past a gale the lighting kit, if it can, raises a sandstorm: the slider then runs to 2.
-const windEl = $('wind'), windOut = $('windOut'), WIND0 = 0.6;
-if (lighting.canStorm) windEl.max = '2';
+// (at 0.6, a fresh breeze, they sway as they did before there was a wind control). wind=0..3 in the URL; the
+// owner set the default to a strong wind (1) and the top to 3 on 2026-12-02. Past a gale the lighting kit, if
+// it can, raises a sandstorm, full at 3; with a kit that cannot, the top half only lengthens the plumes.
+const windEl = $('wind'), windOut = $('windOut'), WIND0 = 0.6, WIND1 = 1; // the strength the plants' sway was set at, and the default
 if (params.has('wind')) windEl.value = params.get('wind');
-const WIND_NAMES = [[0.03, 'calm'], [0.3, 'light'], [0.75, 'breeze'], [1.2, 'strong'], [1.55, 'gale'], [9, 'storm']];
+const WIND_NAMES = [[0.03, 'calm'], [0.3, 'light'], [0.75, 'breeze'], [1.25, 'strong'], [1.8, 'gale'], [9, 'storm']];
 function applyWind() {
   const v = Number(windEl.value);
-  windOut.textContent = WIND_NAMES.find(([top]) => v < top)[1];
+  const name = WIND_NAMES.find(([top]) => v < top)[1];
+  windOut.textContent = name === 'storm' && !lighting.canStorm ? 'gale' : name;
   wind?.setStrength(v);
-  grass?.setWind?.(v / WIND0);
-  bushes?.setWind?.(v / WIND0);
-  trees?.setWind?.(0.4 * v / WIND0);
-  // Wind fills footprints in: above the default breeze the walker's trail lasts a shorter and shorter time (a minute or
-  // two at a breeze, half that in a strong wind, ten to twenty seconds in a gale), and the old pits are smoothed away.
-  const keep = 1 / (1 + 6 * Math.max(0, v - WIND0) ** 2);
+  const sway = Math.min(v, 1.8) / WIND0; // plants bend no further past a gale
+  grass?.setWind?.(sway);
+  bushes?.setWind?.(sway);
+  trees?.setWind?.(0.4 * sway);
+  // Wind fills footprints in: above the default the walker's trail lasts a shorter and shorter time (a minute or two
+  // up to a strong wind, 24 to 48 s in a gale, a few seconds in a storm), and the old pits are smoothed away.
+  const keep = 1 / (1 + 6 * Math.max(0, v - WIND1) ** 2);
   terrain?.setTrailLife?.(60 * keep, 120 * keep);
   if (terrain) applyPrints();
-  lighting.setWind?.(terrain?.windDir ?? 70, v);
-  lighting.setSandstorm?.(Math.min(1, Math.max(0, (v - 1.2) / 0.8)) ** 1.3);
+  lighting.setWind?.(terrain?.windDir ?? 70, Math.min(v, 2));
+  lighting.setSandstorm?.(Math.min(1, Math.max(0, (v - 1.4) / 1.6)) ** 1.2);
 }
 windEl.addEventListener('input', applyWind);
 applyWind();
@@ -544,7 +546,7 @@ const printsBtn = $('prints');
 function applyPrints() {
   printsBtn.textContent = `Footprints: ${printsOn ? 'ON' : 'OFF'}`;
   printsBtn.classList.toggle('active', printsOn);
-  const blown = Math.min(1, Math.max(0, (Number(windEl.value) - 0.9) / 0.6));
+  const blown = Math.min(1, Math.max(0, (Number(windEl.value) - 1.3) / 0.7));
   terrain?.setTrample(printsOn ? 0.12 * (1 - blown * blown * (3 - 2 * blown)) : 0);
   terrain?.setTrail?.(printsOn);
   // The trail pressed into the sand replaces the flat print decals; those stay for trail= (the match-shots) and

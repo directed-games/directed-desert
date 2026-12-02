@@ -26,7 +26,7 @@ function hash(a, b) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-// terrain: the object returned by createDuneTerrain (heightAt, shadowNode, colors, windDir).
+// terrain: the object returned by createDuneTerrain (heightAt, shadowNode, slopeNode, material, colors, windDir).
 // options:
 //   strength   0 calm, 0.5 a fresh breeze (the tall crests smoke as gusts pass, the small dunes hardly at all),
 //              1 strong wind (every crest), 1.5 a gale (default 0.5; setStrength at run time)
@@ -225,7 +225,9 @@ export function createDuneWind({ terrain, options = {} }) {
       const fU = abs(dot(ax, W.xz)).add(abs(dot(ay, W.xz))), fC = abs(dot(ax, P.xz)).add(abs(dot(ay, P.xz)));
       const dist = length(positionView), cosV = abs(dot(nv, positionView)).div(dist);
       If(uStrength.mul(uGround).greaterThan(0.44).and(dist.lessThan(700.0)), () => {
-        const u = dot(positionWorld.xz, W.xz), cc = dot(positionWorld.xz, P.xz), lean = dot(nw.xz, W.xz);
+        // How steeply the surface falls away downwind: from the terrain's own filtered slopes where it gives them
+        // (the facet under the pixel turns in steps at a brink, and the layer then ended in a staircase there).
+        const u = dot(positionWorld.xz, W.xz), cc = dot(positionWorld.xz, P.xz), lean = terrain.slopeNode ? dot(terrain.slopeNode(positionWorld.xz), W.xz).negate() : dot(nw.xz, W.xz);
         // Sand moves only above a threshold wind, so at a breeze it streams in the strongest gusts alone. Less
         // where the surface falls away downwind and none in the lee, more on slopes that face the wind. (The fade
         // starts before the surface is level, so that it is spread over the rounded top of a crest: begun at the

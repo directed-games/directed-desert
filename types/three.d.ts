@@ -117,6 +117,8 @@ export interface DuneTerrain {
   /** Depth of the old-footprint pits, live (0 removes them). */
   setTrample(depth: number): void;
   sampleHeightNode: unknown;
+  /** TSL function of a world xz: the surface's slope there (dh/dx, dh/dz), big dunes plus small, smooth across a brink. */
+  slopeNode: unknown;
   /** TSL function: world-space vec3 -> 0 (in a dune's shadow) .. 1 (lit). For objects standing on the terrain; null when farShadow is off. */
   shadowNode: unknown;
   /** Scales the sun's light on a material by a factor node (the dune shadow), once per pixel. glintNode, if given, is added as light reflected from the sun, so every shadow cuts it. */

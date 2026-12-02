@@ -27,7 +27,7 @@ export interface DuneWind {
   update(camera: THREE.Camera): void;
   /** Unit vector toward the sun (or the moon) and its colour times its strength, as the lighting kit gives them. */
   setSun(direction: THREE.Vector3, color?: THREE.Color): void;
-  /** 0 calm, 0.5 a fresh breeze, 1 strong wind, 1.5 a gale. */
+  /** 0 calm, 0.5 a fresh breeze, 1 strong wind, 1.5 a gale; more only lengthens the plumes (the demo's slider runs to 3 and raises the lighting kit's sandstorm past a gale). */
   setStrength(value: number): void;
   readonly strength: number;
   setDensity(value: number): void;

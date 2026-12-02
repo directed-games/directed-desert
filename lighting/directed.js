@@ -235,12 +235,19 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const ma = THREE.MathUtils.degToRad(M0.azimuth), me = THREE.MathUtils.degToRad(M0.elevation);
   const moonDir = new THREE.Vector3(Math.sin(ma) * Math.cos(me), Math.sin(me), -Math.cos(ma) * Math.cos(me)).normalize();
   let isNight = false, boosted = NaN, skyBase = 1, skySet = NaN;
+  // How far into the night it is (0 day, 1 night): the stars start as the sun sets and are all out an hour later,
+  // and fade the same way before sunrise. A sandstorm (storm, 0 to 1, from setSandstorm) hides the stars, dims the
+  // moonlight and warms it toward the colour of the air: without that a full storm at night had a clear starry
+  // sky and a cold grey floor under tan air.
+  const sm = (a, b2, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b2 - a))); return t * t * (3 - 2 * t); };
+  const darkAt = () => { const h = ((rig.daylight.hour % 24) + 24) % 24; return h < 12 ? 1 - sm(4.9, 6.1, h) : sm(17.7, 19.0, h); };
+  let storm = 0, moonBase = 0;
   const AMBER = new THREE.Color(1.0, 0.72, 0.5), warmed = new THREE.Color(-1, -1, -1);
   const moonlight = () => {
     isNight = look !== 'none' && rig.sky.sunDir.dot(moonDir) > 0.9995;
     uNight.value = isNight ? 1 : 0;
     const g = rig.sky.uniforms && rig.sky.uniforms.gain;
-    if (g) { if (g.value !== skySet) skyBase = g.value; skySet = g.value = skyBase * (1 + (night.sky - 1) * (rig.sky.uniforms.stars ? rig.sky.uniforms.stars.value : isNight ? 1 : 0)); }
+    if (g) { if (g.value !== skySet) skyBase = g.value; skySet = g.value = skyBase * (1 + (night.sky - 1) * (rig.sky.uniforms.stars ? darkAt() : isNight ? 1 : 0)); }
     const s = rig.sky.sun;
     // Low sun: the kit's last hour of daylight is a deep orange-red (#ff7f4c) that turned red sand maroon. Real
     // low sun over a desert is amber; pull the colour part of the way there as the sun drops. (Applied once per
@@ -249,7 +256,13 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     if (lowSunAmber > 0 && !isNight && s && look !== 'none' && y < 0.3 && !s.color.equals(warmed)) { s.color.lerp(AMBER, 0.55 * lowSunAmber * (1 - Math.max(0, y) / 0.3)); warmed.copy(s.color); }
     // The kit writes the intensity only when the hour changes, so remember what was set here and boost only a
     // value the kit has written since (multiplying every frame ran away to white).
-    if (isNight && s) { s.color.setRGB(night.moonColor[0], night.moonColor[1], night.moonColor[2]); if (s.intensity !== boosted) boosted = s.intensity = Math.max(s.intensity, night.moonFloor) * night.moonGain; }
+    if (isNight && s) {
+      const k = 0.6 * storm, c = night.moonColor;
+      s.color.setRGB(c[0] + (0.8 - c[0]) * k, c[1] + (0.62 - c[1]) * k, c[2] + (0.45 - c[2]) * k);
+      if (s.intensity !== boosted) moonBase = s.intensity; // the kit has written a new value
+      const want = Math.max(moonBase, night.moonFloor) * night.moonGain * (1 - 0.7 * storm);
+      if (s.intensity !== want) boosted = s.intensity = want;
+    }
   };
 
   // Shadows must start at the foot of whatever casts them. The kit's default depth bias suits scenes where the
@@ -318,14 +331,13 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   // the hour, but only the upper half of that sphere has stars, so the sky was only full at midnight and half
   // empty in the evening: the turn is held at zero. And it brings the stars in between 18:24 and 19:36; here
   // they start as the sun sets and are all out an hour later (and fade the same way before sunrise).
-  const sm = (a, b2, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b2 - a))); return t * t * (3 - 2 * t); };
   const placeStars = () => {
     const sf = rig.sky.starfield, u = rig.sky.uniforms;
     if (!sf || look === 'none') return;
     sf.setScale((camera.far * 0.9) / 4200);
     const h = ((rig.daylight.hour % 24) + 24) % 24;
     if (u && u.spin) u.spin.value = 0;
-    if (u && u.stars) u.stars.value = h < 12 ? 1 - sm(4.9, 6.1, h) : sm(17.7, 19.0, h);
+    if (u && u.stars) u.stars.value = darkAt() * (1 - storm) ** 3;
     // Twilight fill: a bell round sunset and one round sunrise.
     const tw = h < 12 ? sm(4.6, 5.5, h) * (1 - sm(5.9, 6.6, h)) : sm(17.4, 18.1, h) * (1 - sm(18.8, 19.8, h));
     scene.environmentIntensity = fill0 * fill * (1 + night.twilight * tw);
@@ -350,7 +362,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     /** True while the moon is the light. */
     get night() { return isNight; },
     /** How far into the night it is, 0 (day) to 1 (night): the stars' fade, an hour or so each side of dusk and dawn. */
-    get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? u.stars.value : isNight ? 1 : 0; },
+    get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? darkAt() : isNight ? 1 : 0; },
     /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. (The kit refreshes its sky light as it goes; calling setHour every frame instead would rebuild it every frame.) */
     setDayMinutes(m) { rig.daylight.setRate(m); },
     /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), and its strength, 0 calm to 1 strong and over. Does nothing on a kit without rig.setWind. */
@@ -358,7 +370,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     /** True when this kit can raise a sandstorm (rig.setSandstorm). */
     canStorm: typeof rig.setSandstorm === 'function',
     /** 0 clear air to 1 a full sandstorm: the air thickens and turns tan, the sky loses its blue, the sun pales and dims. Does nothing on a kit without rig.setSandstorm. */
-    setSandstorm(amount) { rig.setSandstorm?.(amount); },
+    setSandstorm(amount) { if (rig.setSandstorm) { storm = Math.min(1, Math.max(0, amount)); rig.setSandstorm(amount); } },
     /** True while the kit's volumetric fog and god rays are on (options.volumetrics). */
     volumetrics: !!volumetrics,
     setHour(h) { rig.daylight.setHour(h); sunDirection.copy(rig.sky.sunDir); readSun(); },

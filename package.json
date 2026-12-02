@@ -76,7 +76,7 @@
     }
   },
   "devDependencies": {
-    "directed-lighting": "github:directed-games/directed-lighting#d0e363ac7311bfbf4deb849ff6e2bc4919adb8e4",
+    "directed-lighting": "github:directed-games/directed-lighting#c4dde8983de87a2554ad743e52aecf7baba29b7b",
     "esbuild": "^0.28.2",
     "three": "0.187.0"
   }
