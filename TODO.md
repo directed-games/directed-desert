@@ -17,6 +17,19 @@ Scatter add-ons agreed with the owner on 2026-12-01. Each is an optional module 
 
 - [x] Foliage: leaves are now pointed, folded blades; leafy shrubs carry more, smaller ones.
 - [x] Bright specks: they were sand-grain glints ignoring light level and shadow; fixed.
-- [ ] Grass ground-shadow decals (`shadowMat` in `three/dune-plants.js`) are drawn at the world origin (a positionNode on an InstancedMesh replaces the instance transform), so they have never been visible. Either delete them or move them to an instanced attribute as the trees' far shadows do.
+- [x] (removed 2026-12-02) Grass ground-shadow decals (`shadowMat` in `three/dune-plants.js`) were drawn at the world origin (a positionNode on an InstancedMesh replaces the instance transform), so they have never been visible. Either delete them or move them to an instanced attribute as the trees' far shadows do.
 - [ ] Night under the `basic` lighting kit (only the `directed` kit has moonlight, stars and heat haze).
-- [ ] All four amount sliders at maximum run at about 28 fps.
+- [x] All four amount sliders at maximum ran at about 28 fps; 60 fps (2.5 ms of GPU) after the 2026-12-02 performance pass.
+
+## Open after the 2026-12-02 performance pass
+
+Look differences from the tag `baseline-pre-perf` (details, measurements and reproduction URLs in `CLAUDE.md`, "Look differences from that pass").
+
+- [x] Small-dune shadows ended at 2.6 km; back to 5 to 12 km (`586c5a6`).
+- [x] Scatter detail levels went by raw distance; now by size on screen, first shrub step at 38 m (`586c5a6`).
+- [x] Horizon map rebuilt only past 0.36 degrees of sun movement; now on any change (`586c5a6`).
+- [x] Low sun, far view: crest shadows showed as rows of dark dashes. Cause: the demo's mesh had gone from `grid 512, levels 11` to `grid 256, levels 12`; restored (`7c0e4ef`).
+- [x] Volumetric fog and god rays: the owner chose on. On by default again, with `options.volumetrics` on the directed kit and a Fog + god rays button in the demo. They cost about 1.8 ms looking into a low sun and nothing measurable otherwise.
+- [ ] Shadows slider does nothing under the basic lighting kit.
+- [ ] `contact` in the shadow presets is a no-op (the kit needs `ao` on and an occlusion scene); say so in the preset or drop it.
+- [ ] README and types: `count` on the scatter add-ons now means drawn, not placed.
