@@ -2,6 +2,10 @@
 
 The owner called the project finished on 2026-12-02. Everything on the earlier lists is done and recorded in [CLAUDE.md](CLAUDE.md), with how each thing was found and measured. What follows was left open on purpose, so that nobody takes it for forgotten work.
 
+## Bugs and optimizations
+
+- **A performance slider.** On the owner's Mac the demo runs at about 25-30 fps, too slow for a fast-action, three-quarter over-the-shoulder shooter. Add one control (and a URL parameter) that trades look for frame rate in steps, for example by scaling the pixel ratio (now capped at 1.5), the shadow quality preset, the mesh grid and levels (512 / 11 is part of the locked look, so the lower steps must be opt-in), scatter amounts, glints, fog and god rays, and heat haze. Measure each step on that Mac with the GPU timer, comparing back to back, and keep the top step identical to the locked look.
+
 ## Open, not planned
 
 - **Sound.** Wind and hissing sand. (A note from the study of Codevember day 19: built from clicks it sounds like gravel; band-passed noise that flutters is right.)

@@ -1,6 +1,6 @@
 # `directed-desert`
 
-A WebGPU desert for three.js: dune fields baked from wind physics in a second or two, drawn as a walkable sand sea with kilometre-long dune shadows, ripples, glints, footprints, blowing sand, rocks, grass, shrubs and trees. The dune bake has no dependencies; everything else needs only `three@0.187.x` (`three/webgpu` + `three/tsl`). No textures or models are shipped: every dune, stone and plant is made in code from a seed.
+A WebGPU desert for three.js: dune fields baked from wind physics in a handful of seconds, drawn as a walkable sand sea with kilometre-long dune shadows, ripples, glints, footprints, blowing sand, rocks, grass, shrubs and trees. The dune bake has no dependencies; everything else needs only `three@0.187.x` (`three/webgpu` + `three/tsl`). No textures or models are shipped: every dune, stone and plant is made in code from a seed.
 
 ![A dune sea early in the morning: sunlit crests, troughs still in shadow, an escarpment on the horizon](docs/images/dune-sea.jpg)
 
@@ -57,7 +57,7 @@ renderer.setAnimationLoop(() => {
 });
 ```
 
-The two bakes take about two seconds on a desktop GPU, and `cache: true` keeps them in IndexedDB for the next load. After that the per-frame cost is drawing only. For the sky and haze in the picture, and for dusk, night and sandstorms, swap the import for `directed-desert/lighting/directed`. Wind, plants, rocks, the walker's footprints and your own scanned textures are a few lines each: see [INTEGRATION.md](INTEGRATION.md).
+The two bakes take a handful of seconds (more on a slower GPU), and `cache: true` keeps them in IndexedDB for the next load. After that the per-frame cost is drawing only. For the sky and haze in the picture, and for dusk, night and sandstorms, swap the import for `directed-desert/lighting/directed`. Wind, plants, rocks, the walker's footprints and your own scanned textures are a few lines each: see [INTEGRATION.md](INTEGRATION.md).
 
 ## What's Inside
 
