@@ -419,7 +419,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   // per-pixel macro march and 14-step per-vertex object march with 1 hardware-bilinear lookup. Zero compute dispatches
   // per steady-state frame; recomputed only when sun direction changes or terrain height updates.
   const canHoriz = !!(opts.farShadow && renderer?.backend?.isWebGPUBackend && renderer?.compute);
-  let horizA = null, horizB = null, horizPasses = null, horizDirty = true;
+  let horizA = null, horizB = null, horizPasses = null, horizDirty = true, macroSpan = 40;
   const uHDir = uniform(new THREE.Vector2(1, 0)), uHRise = uniform(1.0);
   const lastHorizSun = new THREE.Vector3(NaN, NaN, NaN);
   if (canHoriz) {
@@ -472,7 +472,14 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   const bakeHorizon = () => {
     if (!canHoriz) return;
     const s = uSun.value;
-    if (!horizDirty && lastHorizSun.distanceToSquared(s) < 1e-12) return;
+    if (!horizDirty) {
+      if (lastHorizSun.distanceToSquared(s) < 1e-12) return;
+      // Pace rebuilds by ground shadow travel (tallest dune's shadow edge shift): high sun skips redundant frames,
+      // while low sun (large cot(elev)) still rebuilds every frame so shadow edges never step.
+      const sy = Math.max(s.y, 0.01), py = Math.max(lastHorizSun.y, 0.01);
+      const dx = s.x / sy - lastHorizSun.x / py, dz = s.z / sy - lastHorizSun.z / py;
+      if ((dx * dx + dz * dz) * macroSpan * macroSpan < 0.16) return;
+    }
     lastHorizSun.copy(s);
     horizDirty = false;
     const hl = Math.max(Math.hypot(s.x, s.z), 1e-3);
@@ -1163,6 +1170,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   const allQuads = [...solidQuads, ...hollowQuads];
   const updateQuadBounds = () => {
     const [mn, mx] = fieldMinMax(curMacro);
+    macroSpan = Math.max(10, mx - mn);
     const dPad = curDetail ? Math.abs(opts.detailGain) * 15 : 0;
     setQuadBounds(allQuads, mn - dPad, mx + dPad);
   };
@@ -1234,7 +1242,15 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       if (Math.floor(d[k + 3] / 4096) === id && now - d[k + 2] < 4 && Math.abs(d[k]) + 0.02 < Math.abs(side)) continue;
       d[k] = side; d[k + 1] = s0 + len * h; d[k + 2] = now; d[k + 3] = id * 4096 + ang;
     }
-    trailTex.needsUpdate = true;
+    const dev = renderer?.backend?.device, td = dev && renderer.backend.get?.(trailTex);
+    const gpuTex = td && !td.isDefaultTexture && td.texture?.height === N ? td.texture : null;
+    if (gpuTex) {
+      const rb = N * 16, r0 = ((z0 % N) + N) % N, h = Math.min(N, z1 - z0 + 1);
+      const put = (y, rows) => dev.queue.writeTexture({ texture: gpuTex, origin: { x: 0, y, z: 0 } }, d, { offset: y * rb, bytesPerRow: rb }, { width: N, height: rows, depthOrArrayLayers: 1 });
+      if (r0 + h <= N) put(r0, h); else { put(r0, N - r0); put(0, h - (N - r0)); }
+    } else {
+      trailTex.needsUpdate = true;
+    }
   }
   /** Where the walker stands (the middle of a ball of radius r at its feet), for the shade it throws on the ground. Park it far below to remove it. */
   function setWalker(x, y, z, r = 0.35) { uWalker.value.set(x, y, z, r); }
@@ -1391,7 +1407,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     mat.alphaToCoverage = true;
     if (shadowNode) applyDuneShadow(mat, varying(shadowNode(positionWorld)));
     const mm = new THREE.InstancedMesh(g, mat, cap);
-    mm.receiveShadow = true; mm.frustumCulled = false; mm.count = 0; mm.name = 'sand-mounds';
+    mm.receiveShadow = true; mm.frustumCulled = false; mm.count = 0; mm.visible = false; mm.name = 'sand-mounds';
     const wd = opts.windDir * Math.PI / 180, up = new THREE.Vector3(0, 1, 0), nv = new THREE.Vector3();
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qt = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
     let n = 0;
@@ -1405,7 +1421,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
         if (nrm) q.premultiply(qt.setFromUnitVectors(up, nv.set(nrm[0], nrm[1], nrm[2])));
         mm.setMatrixAt(n++, m4.compose(p.set(x, y + 0.004, z), q, s.setScalar(r)));
       },
-      end() { mm.count = n; mm.instanceMatrix.needsUpdate = true; },
+      end() {
+        mm.count = n; mm.visible = n > 0;
+        if (n > 0) { mm.instanceMatrix.clearUpdateRanges(); mm.instanceMatrix.addUpdateRange(0, n * 16); mm.instanceMatrix.needsUpdate = true; }
+      },
       dispose() { g.dispose(); mat.dispose(); mm.dispose(); },
     };
   }

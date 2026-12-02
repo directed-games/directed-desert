@@ -99,7 +99,7 @@ export function createDuneRocks({ terrain, options = {} }) {
   const buckets = [[], [], [], [], []];
   const mkM = (g, cap, cast) => {
     const m = new THREE.InstancedMesh(g, mat, cap);
-    m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; m.count = 0;
+    m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; m.count = 0; m.visible = false;
     group.add(m); allMeshes.push(m); return m;
   };
   for (let v = 0; v < VARIANTS; v++) {
@@ -244,7 +244,8 @@ export function createDuneRocks({ terrain, options = {} }) {
 
     total = 0;
     for (let b = 0; b < 5; b++) for (let v = 0; v < VARIANTS; v++) {
-      const m = buckets[b][v]; m.count = cnts[b][v]; total += cnts[b][v]; m.instanceMatrix.needsUpdate = true;
+      const m = buckets[b][v], n = cnts[b][v]; m.count = n; m.visible = n > 0; total += n;
+      if (n > 0) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, n * 16); m.instanceMatrix.needsUpdate = true; }
     }
     mounds?.end();
   }

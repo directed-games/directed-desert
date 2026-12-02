@@ -92,7 +92,7 @@ export function createDuneGrass({ terrain, options = {} }) {
   const lodM = [[], [], [], []]; // 0: LOD0 shadow, 1: LOD1 shadow (<35m), 2: LOD1 no-shadow (35-55m), 3: LOD2 no-shadow (55-170m)
   const mkM = (g, c, cast) => {
     const m = new THREE.InstancedMesh(g, mat, c);
-    m.castShadow = cast && o.castShadow; m.receiveShadow = false; m.frustumCulled = false; m.count = 0;
+    m.castShadow = cast && o.castShadow; m.receiveShadow = false; m.frustumCulled = false; m.count = 0; m.visible = false;
     group.add(m); meshes.push(m); return m;
   };
   for (let v = 0; v < VARIANTS; v++) {
@@ -235,7 +235,8 @@ export function createDuneGrass({ terrain, options = {} }) {
 
     total = 0;
     for (let b = 0; b < 4; b++) for (let v = 0; v < VARIANTS; v++) {
-      const m = lodM[b][v]; m.count = cnts[b][v]; total += cnts[b][v]; m.instanceMatrix.needsUpdate = true;
+      const m = lodM[b][v], n = cnts[b][v]; m.count = n; m.visible = n > 0; total += n;
+      if (n > 0) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, n * 16); m.instanceMatrix.needsUpdate = true; }
     }
     mounds?.end();
   }
