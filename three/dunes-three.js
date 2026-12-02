@@ -950,15 +950,12 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
           const m0 = texture(horizA, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
           const d0 = texture(detailMTex, uvOf(xz, uDetailOrig, uDetailCell, detail.N)).level(0.0).x.mul(uDetailRng).add(uDetailMin);
           const h0 = m0.add(gainHere.mul(d0));
-          const dPerp = vec2(dir.y.negate(), dir.x).mul(uDetailCell.mul(0.5));
           const near = float(0).toVar(), t = float(0.75).mul(pow(float(1.82), dither)).toVar();
           Loop(8, () => {
             const q = xz.add(dir.mul(t));
             const mQ = texture(horizA, uvOf(q, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
             const gQ = texture(macroMTex, uvOf(q, uMacroOrig, uMacroCell, macro.N)).level(0.0).y.mul(uDetailGain);
-            const dQa = texture(detailMTex, uvOf(q.add(dPerp), uDetailOrig, uDetailCell, detail.N)).level(0.0).x;
-            const dQb = texture(detailMTex, uvOf(q.sub(dPerp), uDetailOrig, uDetailCell, detail.N)).level(0.0).x;
-            const dQ = dQa.add(dQb).mul(0.5).mul(uDetailRng).add(uDetailMin);
+            const dQ = texture(detailMTex, uvOf(q, uDetailOrig, uDetailCell, detail.N)).level(0.0).x.mul(uDetailRng).add(uDetailMin);
             const hs = mQ.add(gQ.mul(dQ));
             near.assign(max(near, hs.sub(h0.add(0.25).add(rise.mul(t))).div(t.mul(0.07).add(0.35).mul(soft))));
             t.mulAssign(1.82);

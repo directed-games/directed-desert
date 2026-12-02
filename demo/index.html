@@ -303,7 +303,7 @@ async function buildWorld() {
     windDir = 70;
     field = await bakeDunes({ ...ERG.macro, ...JSON.parse(params.get('macro') || '{}'), mode, seed, device, ...fast });
     detail = await bakeDunes({ ...ERG.detail, ...JSON.parse(params.get('detail') || '{}'), mode, seed: seed + 1, device, ...fast });
-    levels = 12; grid = 256; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
+    levels = 11; grid = 512; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
     lastBakeMs = field.stats.bakeMs + detail.stats.bakeMs;
   } else {
     field = await bakeDunes({ preset: presetName, N: 512, cellSize: 1, mode, seed, device, ...fast });
