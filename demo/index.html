@@ -134,6 +134,7 @@
   <h3>Lighting</h3>
   <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
   <div class="row"><button type="button" class="quiet" id="volumetrics" data-tip="The haze in the air and the shafts of light round a low sun. They give sunrise and sunset their glow, and cost the most frame time when looking toward a low sun.">Fog + god rays: ON</button></div>
+  <div class="row"><button type="button" class="quiet" id="heathaze" data-tip="The heat shimmer and faint mirage pools in the air near the horizon by day. Turning it off removes the horizon ripple immediately. Directed lighting kit only.">Heat haze: ON</button></div>
 
   <h3>Walker</h3>
   <div class="row"><button type="button" class="quiet" id="autowalk" data-tip="Walks the figure straight ahead without holding W.">Auto-walk: OFF</button></div>
@@ -153,7 +154,7 @@ import { createFootprints } from '../three/dune-tracks.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
-//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..3 (0 calm, 0.6 a fresh breeze, 1 strong wind and the default, 1.5 a gale, 3 a full sandstorm under the directed kit), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..3 (0 calm, 0.6 a fresh breeze, 1 strong wind and the default, 1.5 a gale, 3 a full sandstorm under the directed kit), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), haze=0 (daytime horizon heat haze off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -229,7 +230,8 @@ const camera = new THREE.PerspectiveCamera(view ? view[5] || 65 : 65, innerWidth
 // kit=<json> passes extra kit-specific options through (for tuning a lighting kit from the URL).
 // Volumetric fog and god rays (the warm glow of a low sun): on unless volumetrics=0.
 let volumetricsOn = params.get('volumetrics') !== '0';
-const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, ...JSON.parse(params.get('kit') || '{}') };
+let heatHazeOn = params.get('haze') !== '0';
+const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, ...(heatHazeOn ? {} : { heatHaze: 0 }), ...JSON.parse(params.get('kit') || '{}') };
 if (params.has('hour')) lightOpts.hour = Number(params.get('hour'));
 if (params.get('look')) lightOpts.look = params.get('look');
 let lighting;
@@ -292,7 +294,7 @@ const rebuildLighting = () => {
   const curHour = lighting.hour;
   const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
   lighting.dispose();
-  const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, hour: curHour };
+  const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, heatHaze: heatHazeOn ? 1 : 0, hour: curHour };
   lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
   if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
   lighting.setDayMinutes?.(dayMinutes);
@@ -314,6 +316,12 @@ const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetr
 volumetricsOn = lighting.volumetrics ?? volumetricsOn; // a kit=<json> override wins at start
 showVolumetrics();
 volBtn.addEventListener('click', () => { volumetricsOn = !volumetricsOn; showVolumetrics(); rebuildLighting(); applyObjectShadows(); });
+// Daytime horizon heat haze on/off. Live uniform on the directed kit (no rig rebuild); hidden under basic.
+const hazeBtn = $('heathaze');
+const showHeatHaze = () => { hazeBtn.textContent = `Heat haze: ${heatHazeOn ? 'ON' : 'OFF'}`; hazeBtn.classList.toggle('active', heatHazeOn); hazeBtn.style.display = kitName === 'directed' ? '' : 'none'; };
+if (typeof lighting.heatHaze === 'number') heatHazeOn = lighting.heatHaze > 0;
+showHeatHaze();
+hazeBtn.addEventListener('click', () => { heatHazeOn = !heatHazeOn; showHeatHaze(); lighting.setHeatHaze?.(heatHazeOn ? 1 : 0); });
 
 // Capsule walker (radius 0.32 m, height 1.8 m)
 const player = new THREE.Group();
