@@ -97,6 +97,8 @@ export interface DuneTerrain {
   sampleHeightNode: unknown;
   /** TSL function: world-space vec3 -> 0 (in a dune's shadow) .. 1 (lit). For objects standing on the terrain; null when farShadow is off. */
   shadowNode: unknown;
+  /** Apply a dune-shadow factor once per directional light via the material's lighting model (avoids per-cascade duplication). */
+  applyDuneShadow(material: THREE.MeshStandardNodeMaterial, factorNode: unknown): void;
   /** Wind direction in degrees (the direction the sand moves toward), as used for ripples and sand banks. */
   windDir: number;
   update(camera: THREE.Camera): void;
@@ -104,8 +106,8 @@ export interface DuneTerrain {
   setMorphTarget(nextMacro: DuneField): void;
   setMorphAlpha(alpha: number): void;
   heightAt(x: number, z: number): number | null;
-  normalAt(x: number, z: number): [number, number, number];
-  maskAt(x: number, z: number): MaskSample | null;
+  normalAt(x: number, z: number, out?: [number, number, number]): [number, number, number];
+  maskAt(x: number, z: number, out?: MaskSample): MaskSample | null;
   sampleChunk(x0: number, z0: number, size: number, res: number): Float32Array;
   dispose(): void;
 }

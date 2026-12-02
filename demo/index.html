@@ -140,7 +140,7 @@ try {
 if (!kit) { kit = await import('../lighting/basic.js'); kitName = 'basic'; fallback = wanted !== 'basic'; }
 
 const renderer = await kit.createRenderer({ trackTimestamp: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
@@ -223,12 +223,12 @@ const wantGrass = params.get('grass') !== '0';
 // Rocks on the bare floor (rocks=0 turns them off). Their surface is an optional CC0 scan from `npm run assets`.
 const wantRocks = params.get('rocks') !== '0';
 let rocks = null, bushes = null, trees = null;
-// Bark scans for bushes and trees (CC0, Poly Haven, from `npm run assets`): 0 grey furrowed, 1 dark. bark=0 turns them off.
+// Bark scan for bushes and trees (CC0, Poly Haven, from `npm run assets`): grey furrowed bark. bark=0 turns it off.
 const barkMaps = [];
 if (params.get('bark') !== '0') {
   const load = (file, srgb) => new Promise((res) => new THREE.TextureLoader().load('./assets/' + file, (t) => { t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; res(t); }, undefined, () => res(null)));
-  const [gA, gN, dA, dN] = await Promise.all([load('bark_willow_02_Diffuse.jpg', true), load('bark_willow_02_nor_gl.jpg', false), load('bark_willow_Diffuse.jpg', true), load('bark_willow_nor_gl.jpg', false)]);
-  if (gA && gN && dA && dN) barkMaps.push({ albedo: gA, normal: gN }, { albedo: dA, normal: dN });
+  const [gA, gN] = await Promise.all([load('bark_willow_02_Diffuse.jpg', true), load('bark_willow_02_nor_gl.jpg', false)]);
+  if (gA && gN) barkMaps.push({ albedo: gA, normal: gN });
 }
 const rockTex = await new Promise((res) => new THREE.TextureLoader().load('./assets/rock_boulder_cracked_Diffuse.jpg', (t) => {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; res(t);
@@ -251,7 +251,7 @@ async function buildWorld() {
     windDir = 70;
     field = await bakeDunes({ ...ERG.macro, ...JSON.parse(params.get('macro') || '{}'), mode, seed, device, ...fast });
     detail = await bakeDunes({ ...ERG.detail, ...JSON.parse(params.get('detail') || '{}'), mode, seed: seed + 1, device, ...fast });
-    levels = 11; grid = 512; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
+    levels = 12; grid = 256; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
     lastBakeMs = field.stats.bakeMs + detail.stats.bakeMs;
   } else {
     field = await bakeDunes({ preset: presetName, N: 512, cellSize: 1, mode, seed, device, ...fast });
@@ -278,7 +278,7 @@ async function buildWorld() {
   for (const old of [bushes, trees]) if (old) { scene.remove(old.mesh); old.dispose(); }
   bushes = trees = null;
   if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value) } }); scene.add(bushes.mesh); }
-  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? 280) } }); scene.add(trees.mesh); }
+  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? 190) } }); scene.add(trees.mesh); }
   window.__DEMO_FLORA = { bushes, trees };
   if (prints) { scene.remove(prints.mesh); prints.dispose(); }
   prints = createFootprints({ terrain });
@@ -366,7 +366,7 @@ let readyFrames = 0;
 await rebake();
 
 const timer = new THREE.Timer();
-let frames = 0, fps = 60, fpsT = performance.now(), gpuMs = 0;
+let frames = 0, totalFrames = 0, fps = 60, fpsT = performance.now(), gpuMs = 0;
 
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -414,8 +414,8 @@ renderer.setAnimationLoop(() => {
   trees?.setSun?.(lighting.sunDirection);
   lighting.render();
 
-  frames++;
-  if (frames % 15 === 0) renderer.resolveTimestampsAsync?.(THREE.TimestampQuery.RENDER).then((ms) => { if (Number.isFinite(ms)) gpuMs = ms; }).catch(() => {});
+  frames++; totalFrames++;
+  if (totalFrames % 15 === 0) renderer.resolveTimestampsAsync?.(THREE.TimestampQuery.RENDER).then((ms) => { if (Number.isFinite(ms)) gpuMs = ms; }).catch(() => {});
   if (showHud && now - fpsT > 400) {
     fps = (frames * 1000) / (now - fpsT);
     frames = 0; fpsT = now;

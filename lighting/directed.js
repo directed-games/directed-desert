@@ -2,7 +2,7 @@
 // behind the lighting contract in lighting/README.md. Delete this file (and the dependency) to remove it.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, uv, vec2, vec3, vec4, float, length, pow, exp, mix, sin, sqrt, smoothstep, uniform, abs, step, normalize, time,
+  Fn, If, uv, vec2, vec3, vec4, float, length, pow, exp, mix, sin, sqrt, smoothstep, uniform, abs, step, normalize, time,
   screenUV, convertToTexture,
 } from 'three/tsl';
 import { createRenderer as createKitRenderer, createDirectedLighting, ATMOSPHERE } from 'directed-lighting';
@@ -22,11 +22,20 @@ export const CLEAR_DESERT = {
 // (measured: up to 186/255 per-pixel change frame to frame along the horizon). 4x multisampling is
 // steady and anti-aliases crest and skyline edges properly; FXAA on top of it blurred the fine sand grain.
 // (The kit's lens flare is left off: it drops a large green ghost over the foreground when the sun is in frame.)
-// shadowFar / cascades / shadowMap / contact: the dune terrain shadows itself from its heightfield, so the kit's
-// shadow map only serves objects standing on it (the player, rocks, plants). Those are small, so the map is
-// spent on sharpness instead of reach: 150 m, four cascades, 4096 px (about a centimetre per texel near the
-// camera), plus the kit's screen-space contact shadows to close the last gap at an object's foot.
-export const SETTINGS = { aa: '4-msaa', shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'full-resolution' };
+// shadowFar / cascades / shadowMap: the dune terrain shadows itself from its heightfield, so the kit's
+// shadow map only serves objects standing on it (player, rocks, bushes, trees). Three 2048 px cascades out to
+// 200 m (~2 cm/texel near the camera, handing off to tree far-shadows at 190 m) cut shadow fillrate 5.3x vs
+// 4x4096. Empty occlusion/volumetric scenes and radial godrays stay off so the post chain does no wasted work.
+export const SETTINGS = {
+  aa: '4-msaa',
+  shadowFar: '200-m',
+  cascades: 'three-cascades',
+  shadowMap: '2048',
+  ao: 'off',
+  contact: 'off',
+  volumetricFog: 'off',
+  godrays: 'off',
+};
 
 // Night. The kit already runs a full day and night (moon as the light after sunset, a star field, a faint
 // galactic band); these settings turn that into a desert night. Far from any town the sky holds thousands of
@@ -82,6 +91,9 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const rig = createDirectedLighting(renderer, scene, camera, {
     // The terrain sets its own shadow flags (only the nearest clipmap rings cast), so the kit must not.
     autoShadows: false,
+    // Open desert has no dynamic point/spot lights by default; zeroing the pools avoids an unused shadow-casting
+    // SpotLight pass and strips 8 zero-intensity lights from every PBR shader. Callers can still pass options.pools.
+    pools: { point: 0, spot: 0, spotShadows: 0 },
     ...(look === 'none' ? {} : { skyModel: 'physical', weather: (look && look.weather) || 'blue' }),
     debug: true,
     // The kit darkens the frame corners by default; every frame carrying the same vignette reads as a filter.
@@ -186,22 +198,32 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     hazed = p;
     const src = convertToTexture(p.pipeline.outputNode);
     p.pipeline.outputNode = Fn(() => {
-      const ndc = screenUV.mul(2.0).sub(1.0), py = uProj.element(1).element(1);
-      const dv = normalize(vec3(ndc.x.div(uProj.element(0).element(0)), ndc.y.negate().div(py), float(-1.0)));
-      const el = uWorld.mul(vec4(dv, 0.0)).y;            // sine of the line of sight's elevation
-      const dist = p.scenePass.getViewZNode().negate().div(dv.z.negate());
-      const k = exp(abs(el).mul(-34.0)).mul(smoothstep(40.0, 450.0, dist)).mul(uHeat);
-      // Ripples that climb: fine across, finer up and down, drifting upward.
-      // In angle, not pixels, so the shimmer is the same size on the ground whatever the lens: a long lens shows it large.
-      const a = ndc.div(py);
-      const n = sin(a.x.mul(520.0).add(sin(a.y.mul(170.0).add(time.mul(2.3))).mul(2.1)).add(time.mul(1.1)))
-        .mul(sin(a.y.mul(930.0).sub(time.mul(5.2)).add(a.x.mul(70.0))));
-      const at = screenUV.add(vec2(n.mul(0.00012), n.mul(0.0004)).mul(py).mul(k));
-      // Broken into pools along the horizon and kept faint: as one even strip it mirrored bright sky onto the far
-      // edge of a pan as a hard white line that followed the walker, which read as a rendering fault.
-      const pools = smoothstep(0.1, 0.9, sin(a.x.mul(31.0).add(time.mul(0.5))).mul(sin(a.x.mul(83.0).sub(time.mul(0.3)))).mul(0.5).add(0.5));
-      const mirage = smoothstep(-0.008, -0.004, el).mul(smoothstep(0.0, -0.0015, el)).mul(smoothstep(120.0, 420.0, dist)).mul(uHeat).mul(pools).mul(0.3);
-      return mix(src.sample(at), src.sample(at.add(vec2(0.0, el.mul(py)))), mirage);
+      const out = vec4(0.0).toVar();
+      If(uHeat.lessThanEqual(0.001), () => {
+        out.assign(src.sample(screenUV));
+      }).Else(() => {
+        const ndc = screenUV.mul(2.0).sub(1.0), py = uProj.element(1).element(1);
+        const dv = normalize(vec3(ndc.x.div(uProj.element(0).element(0)), ndc.y.negate().div(py), float(-1.0)));
+        const el = uWorld.mul(vec4(dv, 0.0)).y;            // sine of the line of sight's elevation
+        const dist = p.scenePass.getViewZNode().negate().div(dv.z.negate());
+        const k = exp(abs(el).mul(-34.0)).mul(smoothstep(40.0, 450.0, dist)).mul(uHeat);
+        // Ripples that climb: fine across, finer up and down, drifting upward.
+        // In angle, not pixels, so the shimmer is the same size on the ground whatever the lens: a long lens shows it large.
+        const a = ndc.div(py);
+        const n = sin(a.x.mul(520.0).add(sin(a.y.mul(170.0).add(time.mul(2.3))).mul(2.1)).add(time.mul(1.1)))
+          .mul(sin(a.y.mul(930.0).sub(time.mul(5.2)).add(a.x.mul(70.0))));
+        const at = screenUV.add(vec2(n.mul(0.00012), n.mul(0.0004)).mul(py).mul(k));
+        // Broken into pools along the horizon and kept faint: as one even strip it mirrored bright sky onto the far
+        // edge of a pan as a hard white line that followed the walker, which read as a rendering fault.
+        const pools = smoothstep(0.1, 0.9, sin(a.x.mul(31.0).add(time.mul(0.5))).mul(sin(a.x.mul(83.0).sub(time.mul(0.3)))).mul(0.5).add(0.5));
+        const mirage = smoothstep(-0.008, -0.004, el).mul(smoothstep(0.0, -0.0015, el)).mul(smoothstep(120.0, 420.0, dist)).mul(uHeat).mul(pools).mul(0.3);
+        const base = src.sample(at);
+        out.assign(base);
+        If(mirage.greaterThan(0.001), () => {
+          out.assign(mix(base, src.sample(at.add(vec2(0.0, el.mul(py)))), mirage));
+        });
+      });
+      return out;
     })();
     p.pipeline.needsUpdate = true;
   };
