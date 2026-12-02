@@ -6,7 +6,7 @@ import {
   positionLocal, modelWorldMatrix, cameraViewMatrix, instanceIndex, struct,
   floor, mod, fract, abs, max, min, mix, clamp, smoothstep, dot, normalize, sqrt, cos,
   fwidth, dFdx, dFdy, varying, step, length, pow, Loop, screenCoordinate,
-  positionWorld, cameraPosition, log2, exp2, sin, uv as uvNode,
+  positionWorld, cameraPosition, normalWorld, log2, exp2, exp, sin, uv as uvNode,
 } from 'three/tsl';
 
 // Cheap procedural noise. The MaterialX Perlin nodes cost several times more per call, and the sand shader
@@ -28,6 +28,12 @@ const vnoise = Fn(([p]) => {
 // the origin. Frequencies passed to fine() must be integers per metre for the tile to be seamless.
 const fine = (xz, freq, seed) => vnoise(fract(xz.div(64.0)).mul(64.0 * freq).add(seed));
 const fineCell = (xz, freq, seed) => hash2(floor(fract(xz.div(64.0)).mul(64.0 * freq)).add(seed));
+// Four numbers 0..1 from one lattice cell (Hoskins hash42, no sin). Keep the cell numbers small (wrap them).
+const hash4 = Fn(([c]) => {
+  const q = fract(vec4(c.x, c.y, c.x, c.y).mul(vec4(0.1031, 0.103, 0.0973, 0.1099))).toVar();
+  q.addAssign(dot(q, q.wzxy.add(33.33)));
+  return fract(q.xxyz.add(q.yzzw).mul(q.zywx));
+});
 
 // Scattered round stones: one per lattice cell with a random centre, radius and tone; a share of the cells
 // (`empty`, a third by default) stays bare. Returns vec2(coverage 0..1, tone 0..1).
@@ -196,14 +202,18 @@ const FloorOut = struct({ col: 'vec3', nrm: 'vec3' }, 'FloorOut');
 
 // Apply a dune-shadow factor ONCE per directional light inside the lighting model (never via
 // material.receivedShadowNode, which Three.js r187 invokes once per CSM cascade and per shadowed spot light).
-function applyDuneShadow(mat, factorNode) {
+// glintNode, if given, is added as light reflected from that light: the light's colour reaches this function
+// already cut by the shadow map, so whatever is added here lies in every shadow the light casts.
+function applyDuneShadow(mat, factorNode, glintNode) {
   const baseSetup = mat.setupLightingModel.bind(mat);
   mat.setupLightingModel = (builder) => {
     const model = baseSetup(builder);
     const baseDirect = model.direct.bind(model);
     model.direct = (data, b) => {
       if (data.lightNode?.light?.isDirectionalLight) {
-        data = { ...data, lightColor: data.lightColor.mul(factorNode) };
+        const lightColor = factorNode ? data.lightColor.mul(factorNode) : data.lightColor;
+        if (glintNode) data.reflectedLight.directSpecular.addAssign(lightColor.mul(glintNode));
+        data = { ...data, lightColor };
       }
       baseDirect(data, b);
     };
@@ -333,7 +343,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     detailErode: 5, // macro cells the small-dune layer is kept back from big-dune crests and slip faces
     detailMaps: null,
     floorMaps: null, // optional host-supplied scans for the bare floor, see below
-    sparkle: 1.5,
+    sparkle: 0.9, sparkleNight: 1.5, // glints: strength by day and by night (setSun's third argument says which it is)
+    trail: false, // keep the walker's footprints on a grid (walk(x, z)); see trailEval
+    trailCell: 0.1, trailSize: 192, trailLife: [60, 120], // cell (m), cells a side, seconds a print lasts (starts to fade, gone)
+    clumps: 0, // grains lying in clumps a few millimetres across: colour and slope close to the eye (0 off; see shadeColor)
     trample: 0.12, // slope of the old-footprint pits along trails (0 = pristine sand)
     windDir: options.windDir ?? ((macro.stats?.crestAngleDeg ?? 90) - 90),
     rippleWavelength: 0.09,
@@ -365,7 +378,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   const detailGTex = detail ? makeGradTex(detail) : null;
   const levels = opts.levels, HALF = opts.grid >> 1;
   const uSun = uniform(new THREE.Vector3(0, 1, 0));
-  const uSparkle = uniform(opts.sparkle), uGlint = uniform(1);
+  const uSparkle = uniform(opts.sparkle), uClump = uniform(opts.clumps);
+  // Glints: how far facet tilts spread (slope, near the surface and at the steep end), the width of the flash
+  // (a power: higher is narrower), how much of the sand's tint they take, and their strength against the light.
+  const GLINT = { spread: 0.7, steep: 0.9, lobe: 120, tint: 0.55, gain: 0.09, ...opts.glint };
   const uSunCol = uniform(new THREE.Color(0, 0, 0)), uBounce = uniform(opts.bounce);
   const uTrample = uniform(opts.trample);
   const uShadowSoften = uniform(opts.shadowSoften), uShadowFarDepth = uniform(opts.shadowFarDepth);
@@ -669,6 +685,15 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     return vnoise(vec2(u.mul(4.0), v.mul(0.22)).add(6.6)).add(vnoise(vec2(u.mul(13.0), v.mul(0.5)).add(1.2)).mul(0.5));
   });
 
+  const uNow = uniform(0), uOdo = uniform(0), uTrailOn = uniform(1), uWalker = uniform(new THREE.Vector4(0, -1e4, 0, 0.35)), t0 = performance.now() / 1000;
+  // The shade a walker's body throws on the ground at its feet, in closed form: the share of the sky over a point
+  // that a ball takes up (setWalker; after the ball in the same day 19). The lighting kit's contact shadows do
+  // nothing on this terrain, and flat blob decals float or sink on a slope; this follows any ground.
+  const walkerShade = Fn(() => {
+    const d = uWalker.xyz.sub(positionWorld), l = max(length(d), 1e-3);
+    return clamp(float(1.0).sub(max(d.y.div(l).mul(0.55).add(0.45), 0.0).div(pow(max(l.div(uWalker.w), 1.0), float(1.6))).mul(0.8)), 0.12, 1.0);
+  });
+
   // Shared fragment pre-fetches: evaluated once in uniform control flow and reused across normal, color, emissive.
   const fragBase = Fn(() => {
     const xz = vWorldXZ;
@@ -683,6 +708,68 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     const drift = driftAt(xz);
     return vec4(bare, drift, slip, rip);
   })();
+  // The walker's trail: footprints pressed into the sand, each with a low rim of sand pushed out, and a faint scuff
+  // between them, kept where they were made and fading with age. (The idea, a trail kept on a grid and read back as
+  // a height, is from the rolling ball in mrdoob's Codevember 2026, day 19, MIT; this one holds a walker's prints.)
+  // A square grid of cells, wrapped (cell number modulo the grid's size), so it follows the walker anywhere with no
+  // path laid in advance. Each cell remembers one pass of the walker: how far to the side of it the cell's middle
+  // lies (m, signed), how far the walker had walked by then (m), when (s), and, packed into one number, which tile
+  // of the wrap the cell belongs to (so it is never read a tile's width from where it was written) and which way
+  // the walker was heading. walk() fills it on the CPU, a few hundred cells a step, with no compute pass.
+  // The shader reads the four cells round a pixel, carries each one's pass to the pixel itself (a pass is a straight
+  // line near the cell, so its side offset and distance are exact anywhere close by), and keeps the nearest. Two
+  // trails that cross or run side by side therefore meet along the line half-way between them. (The first version
+  // blended the four cells' numbers; where they belonged to different passes the blend was nonsense, and seams of
+  // dots and scribbles appeared wherever the walker crossed their own trail.)
+  const trailTex = opts.trail ? (() => {
+    const N = opts.trailSize, d = new Float32Array(N * N * 4).fill(-1);
+    const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.FloatType);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    return t;
+  })() : null;
+  const trailEval = trailTex ? Fn(() => {
+    const TN = opts.trailSize, STRIDE = 1.4, DEEP = 0.02;
+    const xz = vWorldXZ, out = vec3(0.0).toVar(), far = length(xz.sub(cameraPosition.xz));
+    // Sand takes prints; the hard floor does not, except where a sheet of loose sand lies over it.
+    const sand = float(1.0).sub(fragBase.x.mul(float(1.0).sub(smoothstep(0.35, 0.65, fragBase.y))));
+    If(uTrailOn.mul(step(far, 16.0)).mul(sand).greaterThan(0.01), () => {
+      const g = xz.div(opts.trailCell).sub(0.5), b = floor(g), w = g.sub(b);
+      const best = vec3(10.0, 0.0, -1e5).toVar(), head = vec2(1.0, 0.0).toVar(); // (side offset, distance walked, time) and heading
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+        const c = b.add(vec2(i, j)), tile = floor(c.div(TN)), t = textureLoad(trailTex, ivec2(c.sub(tile.mul(TN))));
+        const id = floor(t.w.div(4096.0)), ang = t.w.sub(id.mul(4096.0)).mul(Math.PI / 2048), hd = vec2(cos(ang), sin(ang));
+        const r = w.sub(vec2(i, j)).mul(opts.trailCell), side = t.x.add(r.y.mul(hd.x)).sub(r.x.mul(hd.y));
+        const ok = step(abs(id.sub(mod(tile.x, 64.0).mul(64.0).add(mod(tile.y, 64.0)))), 0.5).mul(step(abs(side), abs(best.x)));
+        best.assign(mix(best, vec3(side, t.y.add(dot(r, hd)), t.z), ok));
+        head.assign(mix(head, hd, ok));
+      }
+      // Edges a little ragged, each print its own: all alike they looked stamped.
+      const n1 = fine(xz, 7, 2.7).mul(0.012), n2 = fine(xz, 11, 9.3).mul(0.01), n3 = fine(xz, 3, 5.9).mul(0.1).add(1.0);
+      // The sand's height (x, in units of DEEP) at a side offset and a distance along the trail, and how far
+      // inside a print that is (y). One foot: a dish 34 cm long and 17 wide, a little narrower at the arch, its
+      // sides slumped (loose sand does not hold an edge), with a low rim just outside it. Left and right
+      // alternate. (At 12 cm wide and 2.8 cm deep, as at first, they looked like knife cuts from a few metres off.)
+      const H = (d, sd) => {
+        const print = (foot, phase) => {
+          const along = fract(sd.div(STRIDE).add(phase)).sub(0.5).mul(STRIDE).add(n1), across = d.sub(foot * 0.11).add(n2);
+          const arch = along.div(0.06), waist = float(1.0).sub(exp(arch.mul(arch).negate()).mul(0.16));
+          const r = length(vec2(along.div(0.17), across.div(waist.mul(0.085)))).mul(n3);
+          const dish = float(1.0).sub(smoothstep(0.0, 1.15, r));
+          return vec2(smoothstep(0.75, 1.1, r).mul(float(1.0).sub(smoothstep(1.1, 1.6, r))).mul(0.2).sub(dish), dish);
+        };
+        const a = print(1, 0.0), c = print(-1, 0.5), scuff = exp(d.mul(d).div(-0.02)).mul(0.1);
+        return vec2(a.x.add(c.x).sub(scuff), max(max(a.y, c.y), scuff));
+      };
+      // Not yet reached by the walker (a cell knows its pass a little beyond where the walker has got to), too
+      // old, too far from the eye, or not on sand: nothing.
+      const there = float(1.0).sub(smoothstep(opts.trailLife[0], opts.trailLife[1], uNow.sub(best.z))).mul(step(best.y, uOdo)).mul(float(1.0).sub(smoothstep(11.0, 16.0, far))).mul(sand);
+      // The slope: how the height changes across and along the trail, turned to world x and z by the heading.
+      // (No screen derivatives: they may not be taken inside a branch.)
+      const e = 0.015, h0 = H(best.x, best.y), da = H(best.x.add(e), best.y).x.sub(h0.x), db = H(best.x, best.y.add(e)).x.sub(h0.x);
+      out.assign(vec3(db.mul(head.x).sub(da.mul(head.y)).mul(DEEP / e), da.mul(head.x).add(db.mul(head.y)).mul(DEEP / e), h0.y).mul(there));
+    });
+    return out; // (slope along x, slope along z, how far inside a print)
+  })() : null;
   // Single-pass bare-gated hex-tiled floor evaluation: computes both albedo and slope+height in one floorHex pass,
   // skipped completely on pure sand dunes (bare <= 0.001). Explicit dFdx/dFdy are computed before the branch so
   // textureSampleGrad remains valid in non-uniform control flow.
@@ -753,6 +840,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       });
       gx.addAssign(dx.mul(dNear)); gz.addAssign(dz.mul(dNear));
     });
+    if (trailEval) { gx.addAssign(trailEval.x); gz.addAssign(trailEval.y); ripMask.mulAssign(float(1.0).sub(trailEval.z.mul(0.85))); }
     for (const L of detailLayers) {
       if (!L.normal) continue;
       const n = texture(L.normal, layerUV(xz, L)).xy.mul(2.0).sub(1.0).mul(L.normalStrength).mul(layerMask(xz, L)).mul(ripMask);
@@ -826,6 +914,20 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       grainN.x.addAssign(fine(xz, 260, 8.1).mul(gB).mul(0.07));
       grainN.z.addAssign(fine(xz, 260, 2.4).mul(gB).mul(0.07));
     });
+    // Clumps: sand grains of a kind lie together and pack unevenly, a patchiness of slope and colour 3 mm and
+    // 9 mm across. It is what reads as sand from a step away, where single grains are too small to see and
+    // the ripples too big to matter. Smooth noise, so there are no cells to look pixelated, and each size
+    // fades out once a pixel is wider than a clump and a half, so it cannot shimmer. (After mrdoob's
+    // Codevember 2026, day 19, MIT; options.clumps, 0 = off.)
+    const cl9 = float(1.0).sub(smoothstep(0.5, 1.5, fwN.div(0.009))), cl3 = float(1.0).sub(smoothstep(0.5, 1.5, fwN.div(0.003)));
+    If(uClump.mul(cl9).greaterThan(0.001), () => {
+      grainN.x.addAssign(fine(xz, 111, 21.3).mul(cl9).mul(uClump).mul(0.12));
+      grainN.z.addAssign(fine(xz, 111, 47.9).mul(cl9).mul(uClump).mul(0.12));
+      If(cl3.greaterThan(0.001), () => {
+        grainN.x.addAssign(fine(xz, 333, 9.4).mul(cl3).mul(uClump).mul(0.12));
+        grainN.z.addAssign(fine(xz, 333, 61.8).mul(cl3).mul(uClump).mul(0.12));
+      });
+    });
     // Slip-face streaks: gated so ~85% of non-slip pixels skip slipStreak completely.
     const sFade = float(1.0).sub(smoothstep(0.2, 0.7, fwX.mul(4.0)));
     const streakN = vec3(0.0).toVar();
@@ -850,13 +952,21 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     const sp = float(1.0).sub(smoothstep(0.25, 0.8, fw.mul(320.0)));
     const speckBase = float(1.0).toVar();
     If(sp.greaterThan(0.001), () => { speckBase.addAssign(fine(xz, 320, 4.4).mul(0.16).mul(sp)); });
-    const speck = speckBase.mul(pixelGrain(xz, fwN, 2.2, 61.3).mul(0.02).add(pixelGrain(xz, fwN, 7.0, 13.9).mul(0.012)).add(1.0));
+    // The clumps' colour (their slope is in shadeNormal): a clump of darker or paler grains.
+    const clC = float(0.0).toVar();
+    const cl9 = float(1.0).sub(smoothstep(0.5, 1.5, fwN.div(0.009))), cl3 = float(1.0).sub(smoothstep(0.5, 1.5, fwN.div(0.003)));
+    If(uClump.mul(cl9).greaterThan(0.001), () => {
+      clC.addAssign(fine(xz, 111, 73.1).mul(cl9));
+      If(cl3.greaterThan(0.001), () => { clC.addAssign(fine(xz, 333, 15.7).mul(cl3)); });
+    });
+    const speck = speckBase.mul(pixelGrain(xz, fwN, 2.2, 61.3).mul(0.02).add(pixelGrain(xz, fwN, 7.0, 13.9).mul(0.012)).add(1.0)).mul(clC.mul(uClump).mul(0.16).add(1.0));
     const sFade = float(1.0).sub(smoothstep(0.2, 0.7, fw.mul(4.0)));
     const streak = float(1.0).toVar();
     If(slip.mul(sFade).greaterThan(0.001), () => { streak.addAssign(slipStreak(xz).mul(0.1).mul(slip).mul(sFade)); });
     const hueN = vnoise(xz.mul(0.013).add(3.3)).add(vnoise(xz.mul(0.08).add(9.9)).mul(0.5));
     const hue = vec3(hueN.mul(0.05).add(1.0), float(1.0), hueN.mul(-0.09).add(1.0));
     let sandOut = mix(vec3(colors.sand), vec3(colors.slip), slip).mul(hue).mul(streak).mul(speck);
+    if (trailEval) sandOut = sandOut.mul(float(1.0).sub(trailEval.z.mul(0.06))); // freshly turned sand is a little darker
     for (const L of detailLayers) {
       if (!L.albedo) continue;
       const uvL = layerUV(xz, L);
@@ -879,7 +989,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
         ground = mix(ground, sandFill, covDrift);
         out.assign(mix(ground, sandOut, covBare));
       });
-      return out.mul(tone);
+      return out.mul(tone).mul(walkerShade());
     }
     const out = sandOut.toVar();
     If(bare.greaterThan(0.001), () => {
@@ -901,7 +1011,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       ground = mix(ground, sandFill, cp.drift.mul(0.92));
       out.assign(mix(sandOut, ground, bare));
     });
-    return out.mul(tone);
+    return out.mul(tone).mul(walkerShade());
   })();
 
   // Dune shadow for objects standing on the terrain (rocks, bushes, trees, grass, mounds): 1 hardware-bilinear
@@ -980,28 +1090,61 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   material.positionNode = posNode;
   material.normalNode = shadeNormal;
   material.colorNode = shadeColor;
-  if (terrainLit) applyDuneShadow(material, terrainLit);
-
-  // Sparkle + warm sand bounce light. Reuses terrainLit (zero extra heightfield raymarching inside emissiveNode).
-  material.emissiveNode = Fn(() => {
-    const xz = vWorldXZ;
-    const near = float(1.0).sub(smoothstep(0.4, 1.2, fwidth(xz.x).mul(250.0)));
-    const close = float(1.0).sub(smoothstep(15.0, 40.0, length(cameraPosition.sub(positionWorld))));
-    const gT = texture(macroGTex, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).xy;
-    const nBase = normalize(vec3(gT.x.negate(), float(1.0), gT.y.negate()));
-    const bounce = vec3(colors.sand).mul(vec3(colors.sand)).mul(uSunCol).mul(uBounce).mul(sqrt(max(uSun.y, 0.0))).mul(float(1.7).sub(nBase.y));
-    const out = bounce.toVar();
-    If(near.mul(close).mul(uSparkle).mul(uGlint).greaterThan(0.001), () => {
-      const tilt = vec3(fineCell(xz, 250, 1.7).sub(0.5), float(0.0), fineCell(xz, 250, 5.3).sub(0.5)).mul(1.4);
-      const n = normalize(vec3(gT.x.negate(), float(1.0), gT.y.negate()).add(tilt));
-      const v = normalize(cameraPosition.sub(positionWorld));
-      const hv = normalize(v.add(uSun));
-      const glint = pow(clamp(dot(n, hv), 0.0, 1.0), float(700.0)).mul(step(0.0, uSun.y)).mul(clamp(dot(n, uSun), 0.0, 1.0));
-      const grainDot = float(1.0).sub(smoothstep(0.12, 0.28, length(fract(fract(xz.div(64.0)).mul(64.0 * 250)).sub(0.5))));
-      const lit = terrainLit || float(1.0);
-      out.addAssign(vec3(1.0, 0.93, 0.8).mul(glint).mul(near).mul(grainDot).mul(close).mul(uSparkle).mul(uGlint).mul(lit));
+  // Glints. A few grains have broken, mirror-like faces, far smaller than a pixel, and flash when one happens to
+  // turn the light toward the eye. The sand is cut into cells about the size of a pixel's footprint on the ground
+  // (two sizes, cross-faded as the footprint grows), one facet at a random place in each, tilted at random. A
+  // pixel adds up the facets round it: 3 x 3 cells of the finer size and 2 x 2 of the coarser. Counted like this
+  // the glints stay put on the sand and twinkle only as the view moves; sampled at a point, as they were until
+  // 2026-12-02, they flickered and had to be kept within a few metres. (After John Edwards, "Sand Rendering in
+  // Journey", GDC 2013, and mrdoob's Codevember 2026, day 19, MIT.)
+  // The owner's three corrections to the first version (2026-12-02), each still in force:
+  // 1. It was emitted light, cut only by the dune shadow, so glints shone inside the shadows of the walker and of
+  //    plants. It is now light reflected from the sun (applyDuneShadow's third argument): every shadow cuts it,
+  //    and it takes the light's own colour and strength, by day and by moon.
+  // 2. Each glint was one hard white pixel. A facet now counts by how near it lies to the pixel's middle (a tent
+  //    two pixels wide), so a glint is a soft dot shared between neighbours; it has the sand's tint, a wider lobe
+  //    and less strength.
+  // 3. Tilts were spread evenly up to a limit, so the field of glints stopped at a line on the ground. Most facets
+  //    now lie near the surface with fewer and fewer steeper ones, a facet met at a flat angle mirrors more, and
+  //    the search fades to nothing before it is skipped. It follows the shaded surface (ripples and small dunes
+  //    included), not the big dunes alone, and leaves the bare floor out.
+  const glint = Fn(() => {
+    const xz = vWorldXZ, toEye = cameraPosition.sub(positionWorld), far = length(toEye), vd = toEye.div(far);
+    // The pixel's footprint on the ground: the parallelogram of its two derivatives. (Taken out here: derivatives
+    // may not be taken inside a branch.)
+    const ex = dFdx(xz), ey = dFdy(xz), area = ex.x.mul(ey.y).sub(ex.y.mul(ey.x));
+    const hv = normalize(vd.add(uSun)), nW = normalWorld, flat = float(1.0).sub(dot(vd, hv));
+    const k = float(1.0).sub(smoothstep(20.0, 45.0, far)).mul(uSparkle).mul(smoothstep(0.4, 0.6, dot(nW, hv))).mul(float(1.0).sub(fragBase.x)).mul(terrainLit ? step(0.01, terrainLit) : 1.0);
+    const out = float(0.0).toVar();
+    If(k.greaterThan(0.001), () => {
+      const foot = abs(area).max(1e-10), lod = log2(max(sqrt(foot), 0.0015)), level = floor(lod), between = fract(lod);
+      const glitter = (off, n) => {
+        const l = level.add(off), size = exp2(l), at = xz.div(size), base = floor(at.sub(n === 3 ? 0.0 : 0.5)).sub(n === 3 ? 1.0 : 0.0), fc = at.sub(base), salt = vec2(l.mul(17.3), l.mul(7.9));
+        let sum = float(0.0);
+        for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+          // (Cell numbers wrapped before hashing, and the facet's place kept relative to the pixel: kilometres
+          // from the origin the cells count in millions, past what a float holds to a fraction.)
+          const h = hash4(mod(base.add(vec2(i, j)), 4096.0).add(salt));
+          const d = vec2(i, j).sub(fc).add(h.xy).mul(size);
+          const u = ey.y.mul(d.x).sub(ey.x.mul(d.y)).div(area), w = ex.x.mul(d.y).sub(ex.y.mul(d.x)).div(area);
+          const v = h.zw.mul(2.0).sub(1.0), q = dot(v, v), tilt = v.mul(q.mul(q).mul(GLINT.steep).add(GLINT.spread));
+          const facet = normalize(nW.add(vec3(tilt.x, float(0.0), tilt.y)));
+          sum = sum.add(max(float(1.0).sub(abs(u)), 0.0).mul(max(float(1.0).sub(abs(w)), 0.0)).mul(pow(max(dot(facet, hv), 0.0), float(GLINT.lobe))));
+        }
+        return sum.mul(size.mul(size)).div(foot);
+      };
+      out.assign(mix(glitter(1, 3), glitter(2, 2), between).mul(k).mul(flat.mul(flat).mul(0.75).add(0.25)));
     });
-    return out;
+    const sc = vec3(colors.sand);
+    return mix(vec3(1.0), sc.div(max(sc.x, max(sc.y, sc.z))), GLINT.tint).mul(out).mul(GLINT.gain);
+  })();
+  applyDuneShadow(material, terrainLit, glint);
+
+  // Warm light bounced off the sand.
+  material.emissiveNode = Fn(() => {
+    const gT = texture(macroGTex, uvOf(vWorldXZ, uMacroOrig, uMacroCell, macro.N)).xy;
+    const nBase = normalize(vec3(gT.x.negate(), float(1.0), gT.y.negate()));
+    return vec3(colors.sand).mul(vec3(colors.sand)).mul(uSunCol).mul(uBounce).mul(sqrt(max(uSun.y, 0.0))).mul(float(1.7).sub(nBase.y));
   })();
 
   // Build 4 frustum-cullable quadrant geometries for L=0 (solid) and L>=1 (hollow core -> Early-Z, zero discard).
@@ -1038,6 +1181,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   }
 
   function update(camera) {
+    uNow.value = performance.now() / 1000 - t0;
     if (horizDirty) bakeHorizon();
     let px = 0, pz = 0;
     for (let L = 0; L < levels; L++) {
@@ -1047,12 +1191,47 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     }
   }
 
-  function setSun(dir, color) {
+  // dark: how far into the night it is, 0 (day) to 1 (night); the glints move from their day strength to their
+  // night strength with it.
+  let sparkDay = opts.sparkle, sparkNight = opts.sparkleNight, dark = 0;
+  const setSpark = () => { uSparkle.value = sparkDay + (sparkNight - sparkDay) * dark; };
+  function setSun(dir, color, night = dark) {
     uSun.value.copy(dir).normalize();
-    if (color) { uSunCol.value.copy(color); uGlint.value = Math.min(1.3, (color.r + color.g + color.b) / 12); }
+    if (color) uSunCol.value.copy(color);
+    dark = Math.min(1, Math.max(0, +night || 0)); setSpark();
     bakeHorizon();
   }
-  function setSparkle(v) { uSparkle.value = v; }
+  function setSparkle(day, night = sparkNight) { sparkDay = day; sparkNight = night; setSpark(); }
+  // Call with the walker's position every frame: presses prints into the trail as they go. A jump of more than
+  // 3 m starts a new trail. (Whether there is sand to take a print is the shader's business: it knows the sand
+  // sheets on the hard floor, which sandDepthAt does not.)
+  let tLast = null, tOdo = 0;
+  function walk(x, z) {
+    if (!trailTex) return;
+    if (!tLast) { tLast = [x, z]; return; }
+    const dx = x - tLast[0], dz = z - tLast[1], len = Math.hypot(dx, dz);
+    if (len < 0.05) return;
+    const from = tLast, s0 = tOdo;
+    tLast = [x, z]; uOdo.value = tOdo += len;
+    if (len > 3) return;
+    const N = opts.trailSize, c = opts.trailCell, R = 0.45, hx = dx / len, hz = dz / len, d = trailTex.image.data, now = performance.now() / 1000 - t0;
+    const ang = Math.round(Math.atan2(hz, hx) * 2048 / Math.PI) & 4095, m64 = (v) => ((v % 64) + 64) % 64;
+    const x0 = Math.floor((Math.min(x, from[0]) - R) / c), x1 = Math.floor((Math.max(x, from[0]) + R) / c), z0 = Math.floor((Math.min(z, from[1]) - R) / c), z1 = Math.floor((Math.max(z, from[1]) + R) / c);
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      // (Only the cells beside this step, not those beyond its ends.)
+      const px = (cx + 0.5) * c - from[0], pz = (cz + 0.5) * c - from[1], h = (px * hx + pz * hz) / len, side = pz * hx - px * hz;
+      if (h < -0.5 * c / len || h > 1 + 0.5 * c / len || Math.abs(side) > R) continue;
+      const tx = Math.floor(cx / N), tz = Math.floor(cz / N), id = m64(tx) * 64 + m64(tz), k = ((cz - tz * N) * N + cx - tx * N) * 4;
+      // The nearer pass stays, unless the one there is another tile's or more than a few seconds old.
+      if (Math.floor(d[k + 3] / 4096) === id && now - d[k + 2] < 4 && Math.abs(d[k]) + 0.02 < Math.abs(side)) continue;
+      d[k] = side; d[k + 1] = s0 + len * h; d[k + 2] = now; d[k + 3] = id * 4096 + ang;
+    }
+    trailTex.needsUpdate = true;
+  }
+  /** Where the walker stands (the middle of a ball of radius r at its feet), for the shade it throws on the ground. Park it far below to remove it. */
+  function setWalker(x, y, z, r = 0.35) { uWalker.value.set(x, y, z, r); }
+  function setTrail(on) { uTrailOn.value = on ? 1 : 0; }
+  function setClumps(v) { uClump.value = v; }
   function setTrample(v) { uTrample.value = v; }
   function sandDepthAt(x, z) { return sampleCpu(bareArr, curMacro, x, z); }
 
@@ -1165,6 +1344,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     if (morphGTex) morphGTex.dispose();
     if (detailGTex) detailGTex.dispose();
     if (morphHTex) morphHTex.dispose();
+    if (trailTex) trailTex.dispose();
     if (detailHTex) detailHTex.dispose();
     if (detailMTex) detailMTex.dispose();
   }
@@ -1220,5 +1400,5 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     };
   }
 
-  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setTrample, sandDepthAt, sampleHeightNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
+  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setClumps, walk, setWalker, setTrail, setTrample, sandDepthAt, sampleHeightNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
 }

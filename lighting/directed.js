@@ -349,6 +349,10 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     get hour() { return rig.daylight.hour; },
     /** True while the moon is the light. */
     get night() { return isNight; },
+    /** How far into the night it is, 0 (day) to 1 (night): the stars' fade, an hour or so each side of dusk and dawn. */
+    get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? u.stars.value : isNight ? 1 : 0; },
+    /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. (The kit refreshes its sky light as it goes; calling setHour every frame instead would rebuild it every frame.) */
+    setDayMinutes(m) { rig.daylight.setRate(m); },
     /** True while the kit's volumetric fog and god rays are on (options.volumetrics). */
     volumetrics: !!volumetrics,
     setHour(h) { rig.daylight.setHour(h); sunDirection.copy(rig.sky.sunDir); readSun(); },

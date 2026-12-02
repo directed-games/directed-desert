@@ -23,6 +23,8 @@ export function createLighting({ renderer, scene, camera, options }) -> {
   sunColor,              // optional THREE.Color: the sun's colour times its intensity, kept current; the terrain uses it for bounce light in shadows
   hour,                  // number (getter), 0..24
   setHour(h),            // moves the sun
+  setDayMinutes(m),      // optional: runs the day by itself, m minutes of real time for 24 hours; 0 stops it
+  dark,                  // optional number (getter), 0 by day to 1 at night; the terrain's glints follow it (setSun's third argument)
   update(dt, target),    // once per frame after the camera moved; target = point the sun shadow centres on
   render(),              // draws the frame, in place of renderer.render(scene, camera)
   dispose(),             // removes everything the kit added and restores what it changed

@@ -34,7 +34,7 @@ export interface DuneGrassOptions {
 export interface DuneGrass {
   /** Group holding the tuft variants and their ground-shadow decals. */
   mesh: THREE.Group;
-  /** Number of tufts currently placed. */
+  /** Instances drawn this frame, after culling and levels of detail (not the number placed). */
   readonly count: number;
   /** Unit vector toward the sun: sets the direction and length of the ground shadows. */
   setSun(direction: THREE.Vector3): void;

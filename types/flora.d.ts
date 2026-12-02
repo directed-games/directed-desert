@@ -44,6 +44,7 @@ export interface DuneFloraOptions {
 export interface DuneFlora {
   mesh: THREE.Group;
   update(camera: THREE.Camera): void;
+  /** Instances drawn this frame, after culling and levels of detail (not the number placed). */
   readonly count: number;
   setAmount(amount: number): void;
   /** Unit vector toward the sun or moon; aims the trees' far ground shadows. */

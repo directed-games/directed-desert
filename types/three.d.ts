@@ -68,8 +68,21 @@ export interface DuneTerrainOptions {
   detailMaps?: DuneDetailMap[] | null;
   /** Depth of old-footprint pits along winding trails (default 0.12, 0 = pristine sand). */
   trample?: number;
-  /** Strength of sun glints on individual grains near the camera (default 1.5, 0 disables). */
+  /** Strength of glints on single grains by day: 1 is 100% (default 0.9, 0 disables). */
   sparkle?: number;
+  /** Glint strength at night (default 1.5; sparkle, the strength by day, defaults to 0.9). setSun's third argument, 0 by day to 1 at night, moves between them. */
+  sparkleNight?: number;
+  /** Glint tuning: how far facet tilts spread (slope near the surface, and at the steep end), the flash's width as a power, the share of the sand's tint, and the strength against the light. sparkle scales the strength. */
+  glint?: { spread?: number; steep?: number; lobe?: number; tint?: number; gain?: number };
+  /** Grains lying in clumps 3 and 9 mm across: colour and slope close to the eye (default 0, off). Also setClumps. */
+  clumps?: number;
+  /** Keep the walker's footprints on a grid, pressed into the sand (default false). Fill it with walk(x, z). */
+  trail?: boolean;
+  /** Trail grid: cell size in metres (0.1) and cells a side (192); it wraps every cell x size metres (19.2 m). */
+  trailCell?: number;
+  trailSize?: number;
+  /** Seconds after which a print starts to fade, and is gone (default [60, 120]). */
+  trailLife?: [number, number];
   windDir?: number;
   rippleWavelength?: number;
   rippleStrength?: number;
@@ -86,10 +99,17 @@ export interface DuneTerrain {
   colors: { sand: { value: THREE.Color }; slip: { value: THREE.Color }; bedrock: { value: THREE.Color } };
   /** Recolour without a shader rebuild. Slip follows sand until slip is set explicitly. */
   setColors(next: { sand?: DuneColor; slip?: DuneColor; bedrock?: DuneColor }): void;
-  /** Unit vector pointing toward the sun; call when the sun moves. Drives far shadows and sparkle. */
-  setSun(direction: THREE.Vector3, color?: THREE.Color): void;
-  /** Strength of grain glints near the camera (0 disables). */
-  setSparkle(strength: number): void;
+  /** Unit vector pointing toward the sun (or the moon); call when it moves. Drives dune shadows and glints. color: the light's colour times its strength (bounce light). dark: how far into the night it is, 0 (day) to 1 (night); the glints move from sparkle to sparkleNight with it. */
+  setSun(direction: THREE.Vector3, color?: THREE.Color, dark?: number): void;
+  /** Glint strength by day and, optionally, by night (0 for none). */
+  setSparkle(day: number, night?: number): void;
+  setClumps(strength: number): void;
+  /** Call with the walker's ground position every frame: presses footprints into the trail (needs options.trail). */
+  walk(x: number, z: number): void;
+  /** Where the walker stands: the middle of a ball of radius r at its feet, for the shade it throws on the ground. */
+  setWalker(x: number, y: number, z: number, r?: number): void;
+  /** Shows or hides the trail without forgetting it. */
+  setTrail(on: boolean): void;
   /** Sand thickness over the floor at a point, metres, capped at 1 (0 on bare floor). */
   sandDepthAt(x: number, z: number): number;
   /** Depth of the old-footprint pits, live (0 removes them). */
@@ -97,8 +117,8 @@ export interface DuneTerrain {
   sampleHeightNode: unknown;
   /** TSL function: world-space vec3 -> 0 (in a dune's shadow) .. 1 (lit). For objects standing on the terrain; null when farShadow is off. */
   shadowNode: unknown;
-  /** Apply a dune-shadow factor once per directional light via the material's lighting model (avoids per-cascade duplication). */
-  applyDuneShadow(material: THREE.MeshStandardNodeMaterial, factorNode: unknown): void;
+  /** Scales the sun's light on a material by a factor node (the dune shadow), once per pixel. glintNode, if given, is added as light reflected from the sun, so every shadow cuts it. */
+  applyDuneShadow(material: THREE.MeshStandardNodeMaterial, factorNode: unknown, glintNode?: unknown): void;
   /** Wind direction in degrees (the direction the sand moves toward), as used for ripples and sand banks. */
   windDir: number;
   update(camera: THREE.Camera): void;

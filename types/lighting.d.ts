@@ -22,8 +22,12 @@ export interface Lighting {
   night?: boolean;
   /** Optional: true while volumetric fog and god rays are on (directed kit; option `volumetrics`, default true). */
   volumetrics?: boolean;
+  /** Optional: how far into the night it is, 0 (day) to 1 (night). Pass it to the terrain's setSun as the third argument. */
+  dark?: number;
   readonly hour: number;
   setHour(hour: number): void;
+  /** Optional: runs the day by itself, minutes of real time for 24 hours; 0 stops it. */
+  setDayMinutes?(minutes: number): void;
   /** Call once per frame after the camera moved; target is the point the sun shadow centres on. */
   update(dt: number, target?: THREE.Vector3): void;
   /** Draws the frame, in place of renderer.render(scene, camera). */

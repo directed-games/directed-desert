@@ -21,22 +21,37 @@
   #dl-loader .bar { width: min(260px, 70vw); height: 3px; border-radius: 99px; overflow: hidden; background: rgba(243, 220, 200, 0.14); }
   #dl-loader .fill { width: 18%; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #e98a5c, #ffd39b); transition: width 0.25s ease; }
   #dl-loader .step { font-size: 12px; color: #d8beaa; min-height: 18px; }
-  #hud {
-    position: fixed; top: 14px; left: 14px; z-index: 10;
-    background: rgba(16, 14, 12, 0.78); color: #eee; padding: 12px 14px;
-    border-radius: 8px; border: 1px solid rgba(255,255,255,0.12);
-    font-size: 12.5px; min-width: 255px; backdrop-filter: blur(6px);
-  }
-  #hud h1 { font-size: 14px; margin: 0 0 8px; letter-spacing: 0.02em; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; }
-  select, button, input[type=number] { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 7px; font-size: 12px; }
-  select, button { cursor: pointer; }
-  input[type=number] { width: 72px; }
-  input[type=range] { width: 130px; }
-  input[type=color] { width: 44px; height: 22px; padding: 0; border: 1px solid #444; background: #222; }
-  button:hover { background: #2f3b4a; }
-  #stats { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #ddd; margin-top: 8px; line-height: 1.5; white-space: pre; }
-  #help { color: #aaa; font-size: 11px; margin-top: 8px; border-top: 1px solid #333; padding-top: 6px; }
+  /* Control window: the look of the directed-lighting panel (src/controls.js there): same colours, type, rows,
+     sliders and buttons, with a button at the top right that shows and hides it (F2). */
+  #hud-gear { position: fixed; top: 12px; right: 14px; z-index: 30; font: 600 13px system-ui, sans-serif; color: #f3dcc8; background: #2a1a20e0; border: 1px solid #f3dcc855; border-radius: 7px; padding: 7px 12px; cursor: pointer; backdrop-filter: blur(8px); }
+  #hud-gear:hover { background: #3a2530; }
+  #hud { position: fixed; top: 50px; right: 14px; z-index: 30; width: min(352px, calc(100vw - 28px)); max-height: calc(100vh - 68px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5a382c transparent; box-sizing: border-box; padding: 13px 15px; font: 13px system-ui, sans-serif; color: #f3dcc8; background: #1d1217f2; border: 1px solid #f3dcc844; border-radius: 10px; box-shadow: 0 8px 28px #0009; backdrop-filter: blur(10px); }
+  #hud[hidden] { display: none; }
+  #hud h3 { margin: 13px 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #d9a88a; }
+  #hud h3:first-child { margin-top: 0; }
+  #hud label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; margin: 5px 0; }
+  #hud label.slider { grid-template-columns: 9em 1fr 4.2em; }
+  #hud select, #hud input[type=number], #hud input[type=color] { font: inherit; color: inherit; background: #2e1e25; border: 1px solid #f3dcc844; border-radius: 4px; padding: 2px 5px; }
+  #hud select { cursor: pointer; }
+  #hud input[type=number] { width: 76px; }
+  #hud input[type=color] { width: 46px; height: 24px; padding: 1px; cursor: pointer; }
+  #hud input[type=range] { width: 100%; padding: 0; accent-color: #e98a5c; background: none; border: none; }
+  #hud output { text-align: right; font-variant-numeric: tabular-nums; color: #f6cba4; white-space: nowrap; }
+  #hud .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  #hud button { flex: 1 1 0; min-width: 58px; font: 600 12px system-ui, sans-serif; color: #1d1217; background: #e98a5c; border: 0; border-radius: 5px; padding: 6px 8px; cursor: pointer; }
+  #hud button.quiet { color: #f3dcc8; background: #3a2530; border: 1px solid #f3dcc828; }
+  #hud button.quiet.active { background: #5a382c; border-color: #e98a5c; color: #fff2e4; }
+  #hud button:disabled { opacity: 0.45; cursor: default; }
+  #hud label:has(:disabled) { opacity: 0.42; }
+  #hud .readout { font: 12px ui-monospace, Consolas, monospace; line-height: 1.55; white-space: pre-wrap; color: #f6e7d8; background: #0006; border-radius: 6px; padding: 7px 9px; margin-top: 12px; }
+  #hud .note { font-size: 11px; color: #c9ab98; margin: 6px 0 0; line-height: 1.4; }
+  #hud :focus-visible, #hud-gear:focus-visible { outline: 2px solid #f6c2a2; outline-offset: 1px; }
+  /* (?) beside a control: lights up under the pointer and shows what the control changes. */
+  #hud .q { display: inline-grid; place-items: center; width: 15px; height: 15px; margin-left: 6px; border-radius: 50%; border: 1px solid #f3dcc855; color: #d9a88a; font: 700 10px/1 system-ui, sans-serif; cursor: help; user-select: none; vertical-align: 1px; transition: background 0.15s, color 0.15s, border-color 0.15s, transform 0.15s; }
+  #hud .q:hover, #hud .q:focus-visible { background: #e98a5c; color: #1d1217; border-color: #f6c2a2; transform: scale(1.15); outline: none; }
+  #tip { position: fixed; z-index: 40; left: 0; top: 0; box-sizing: border-box; width: max-content; max-width: min(290px, calc(100vw - 16px)); padding: 9px 11px; font: 12px/1.45 system-ui, sans-serif; color: #f6e7d8; background: #1d1217f7; border: 1px solid #f4b67c88; border-radius: 8px; box-shadow: 0 8px 26px #0009; pointer-events: none; opacity: 0; transform: translateX(6px); transition: opacity 0.14s ease, transform 0.14s ease; }
+  #tip.on { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { #tip, #hud .q { transition: none; } }
 </style>
 <script type="importmap">
 {
@@ -59,10 +74,11 @@
   <div class="step" id="dl-loader-step">Initializing WebGPU…</div>
 </div>
 <script>if (new URLSearchParams(location.search).get('hud') === '0') document.getElementById('dl-loader').remove(); // capture tools want a bare frame</script>
+<button type="button" id="hud-gear" aria-expanded="true" aria-controls="hud" data-tip="Show or hide the controls (F2).">⚙ Desert</button>
+<div id="tip" role="tooltip"></div>
 <div id="hud">
-  <h1>directed-desert · WebGPU Walkable Demo</h1>
-  <div class="row">
-    <span>Preset</span>
+  <h3>Dunes</h3>
+  <label><span>Preset<span class="q" tabindex="0" data-tip="The kind of dune field: the wind pattern and sand supply that shape it. Changing it bakes new terrain, which takes a few seconds.">?</span></span>
     <select id="preset">
       <option value="erg" selected>Erg (big dunes + small)</option>
       <option value="transverse">Transverse</option>
@@ -70,33 +86,57 @@
       <option value="linear">Linear (seif)</option>
       <option value="star">Star</option>
     </select>
-  </div>
-  <div class="row">
-    <span>Mode</span>
+  </label>
+  <label><span>Mode<span class="q" tabindex="0" data-tip="Physics grows the dunes by simulating wind and sand transport. Fast shapes them from noise in a fraction of the time, with less natural forms.">?</span></span>
     <select id="mode">
       <option value="physics" selected>Physics</option>
       <option value="fast">Fast</option>
     </select>
-  </div>
-  <div class="row"><span>Seed</span><input id="seed" type="number" min="1" step="1" value="3" /></div>
-  <div class="row"><span>Sand colour</span><input id="color" type="color" /></div>
-  <div class="row"><span>Time <span id="hourOut"></span></span><input id="hour" type="range" min="0" max="24" step="0.1" /></div>
-  <div class="row"><span>Rocks</span><input id="rockAmt" type="range" min="0" max="5" step="0.05" value="0.3" /></div>
-  <div class="row"><span>Bushes</span><input id="bushAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
-  <div class="row"><span>Trees</span><input id="treeAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
-  <div class="row"><span>Grass</span><input id="plantAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
-  <div class="row"><span>Sand skirts: <b id="skirtOut">100%</b></span><input id="sandSkirt" type="range" min="0" max="1.2" step="0.05" value="1" /></div>
-  <div class="row"><span>Shadows: <b id="shadowOut">Super</b></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /></div>
+  </label>
+  <label><span>Seed<span class="q" tabindex="0" data-tip="The random starting pattern. The same seed with the same settings always gives exactly the same dunes.">?</span></span><input id="seed" type="number" min="1" step="1" value="3" /></label>
+  <label><span>Sand colour<span class="q" tabindex="0" data-tip="The base colour of the sand. Slip faces, glints and the warm light bounced into shadows are all tinted from it.">?</span></span><input id="color" type="color" /></label>
+  <div class="row"><button type="button" id="rebake" data-tip="Generates the dunes again from the preset, mode and seed above.">Re-bake</button></div>
+
+  <h3>Time</h3>
+  <label class="slider"><span>Time of day<span class="q" tabindex="0" data-tip="Moves the sun, moon and stars. Dune shadows, sky colour, heat haze and the night sky all follow it.">?</span></span><input id="hour" type="range" min="0" max="24" step="0.05" /><output id="hourOut"></output></label>
   <div class="row">
-    <button id="rebake">Re-bake</button>
-    <button id="autowalk">Auto-walk: OFF</button>
+    <button type="button" class="quiet" data-hour="14.3">Day</button>
+    <button type="button" class="quiet" data-hour="17.7">Dusk</button>
+    <button type="button" class="quiet" data-hour="0.5">Night</button>
   </div>
-  <div class="row">
-    <button id="prints">Footprints: ON</button>
-    <button id="volumetrics">Fog + god rays: ON</button>
-  </div>
-  <div id="stats">Initializing WebGPU...</div>
-  <div id="help">WASD move · Shift sprint · Drag to orbit · Wheel zoom<span id="helpKit"></span></div>
+  <label><span>Day cycle length<span class="q" tabindex="0" data-tip="How long a full day and night takes in real time. Stopped holds the time where the slider is. While the day runs, dragging the slider just moves it on from there.">?</span></span>
+    <select id="dayLen">
+      <option value="0">Stopped</option>
+      <option value="0.5">30 sec (demo cycle)</option>
+      <option value="4">4 min</option>
+      <option value="12">12 min</option>
+      <option value="48">48 min (real-time)</option>
+    </select>
+  </label>
+  <div class="row"><button type="button" class="quiet" id="dayRun" data-tip="Stops the day where it is, or sets it running again.">Day: running</button></div>
+
+  <h3>Scatter</h3>
+  <label class="slider"><span>Rocks<span class="q" tabindex="0" data-tip="How many stones lie on the bare floor between the dunes. 0 removes them, 1 is the natural amount, higher lays more.">?</span></span><input id="rockAmt" type="range" min="0" max="5" step="0.05" value="0.3" /><output></output></label>
+  <label class="slider"><span>Bushes<span class="q" tabindex="0" data-tip="How many shrubs grow where the floor is near the surface. 0 removes them, 1 is the natural amount.">?</span></span><input id="bushAmt" type="range" min="0" max="5" step="0.05" value="1" /><output></output></label>
+  <label class="slider"><span>Trees<span class="q" tabindex="0" data-tip="How many dead trees and tamarisks stand on the bare floor. 0 removes them, 1 is the natural amount.">?</span></span><input id="treeAmt" type="range" min="0" max="5" step="0.05" value="1" /><output></output></label>
+  <label class="slider"><span>Grass<span class="q" tabindex="0" data-tip="How many grass clumps grow on the dune flanks and round the pans. 0 removes them, 1 is the natural amount.">?</span></span><input id="plantAmt" type="range" min="0" max="5" step="0.05" value="1" /><output></output></label>
+  <label class="slider"><span>Sand skirts<span class="q" tabindex="0" data-tip="The low banks of blown sand at the foot of rocks, bushes, trees and big grass clumps, trailing downwind. 0% removes them; 100% is the normal height and reach.">?</span></span><input id="sandSkirt" type="range" min="0" max="1.2" step="0.05" value="1" /><output id="skirtOut">100%</output></label>
+
+  <h3>Sand</h3>
+  <label class="slider"><span>Sand clumps<span class="q" tabindex="0" data-tip="Grains lying together in patches a few millimetres across. Adds a fine mottling of colour and surface to the sand within a couple of metres of the eye, and nothing farther away. Off is the approved look.">?</span></span><input id="clumps" type="range" min="0" max="2" step="0.1" value="0" /><output id="clumpOut">off</output></label>
+  <label class="slider"><span>Glints by day<span class="q" tabindex="0" data-tip="Single grains flashing as they catch the sun: small soft sparkles out to about 45 m, never in shadow. This sets their strength in daylight. 0 turns them off.">?</span></span><input id="glints" type="range" min="0" max="3" step="0.05" value="0.9" /><output id="glintOut">90%</output></label>
+  <label class="slider"><span>Glints by night<span class="q" tabindex="0" data-tip="The same sparkle under the moon. The strength moves from the daytime value to this one as night falls, and back at dawn.">?</span></span><input id="glintsNight" type="range" min="0" max="3" step="0.05" value="1.5" /><output id="glintNightOut">150%</output></label>
+  <div class="row"><button type="button" class="quiet" id="prints" data-tip="The trail of prints pressed into the sand behind the walker (they fade after a minute or two) and the old, weathered tracks farther off.">Footprints: ON</button></div>
+
+  <h3>Lighting</h3>
+  <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
+  <div class="row"><button type="button" class="quiet" id="volumetrics" data-tip="The haze in the air and the shafts of light round a low sun. They give sunrise and sunset their glow, and cost the most frame time when looking toward a low sun.">Fog + god rays: ON</button></div>
+
+  <h3>Walker</h3>
+  <div class="row"><button type="button" class="quiet" id="autowalk" data-tip="Walks the figure straight ahead without holding W.">Auto-walk: OFF</button></div>
+
+  <div id="stats" class="readout">Initializing WebGPU...</div>
+  <p id="help" class="note">WASD move · Shift sprint · Drag to orbit · Wheel zoom · F2 controls<span id="helpKit"></span></p>
 </div>
 <script type="module">
 import * as THREE from 'three/webgpu';
@@ -109,7 +149,7 @@ import { createFootprints } from '../three/dune-tracks.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
-//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -126,6 +166,25 @@ const parseShadow = (v) => {
   return idx >= 0 ? idx : 4;
 };
 let shadowIdx = parseShadow(params.get('shadows'));
+// Sand clumps: grains lying together in patches a few millimetres across, close to the eye (clumps= in the URL;
+// off until the owner has compared it with the locked look). A live uniform: the slider flips it in place.
+const pct = (v) => (v > 0 ? Math.round(v * 100) + '%' : 'off');
+function applyClumps() { const v = Number($('clumps').value); $('clumpOut').textContent = pct(v); terrain?.setClumps?.(v); }
+$('clumps').value = params.get('clumps') ?? '0';
+$('clumps').addEventListener('input', applyClumps);
+$('clumpOut').textContent = pct(Number($('clumps').value));
+// (The terrain does not exist yet: it takes the slider's value when it is made.)
+
+// Sand glints: how strongly single grains flash, by day and by night (glints= and glintsnight= in the URL; the
+// owner's values, 2026-12-02: 90% by day, 150% at night). The terrain moves between the two as it gets dark.
+const glintEl = $('glints'), glintNightEl = $('glintsNight');
+if (params.has('glints')) glintEl.value = params.get('glints');
+if (params.has('glintsnight')) glintNightEl.value = params.get('glintsnight');
+// (A value past the slider's end, as the test tools pass, is kept: the slider itself would clamp it.)
+const glintDay = () => (params.has('glints') && !glintEl.dataset.moved ? Number(params.get('glints')) : Number(glintEl.value));
+const showGlints = () => { $('glintOut').textContent = pct(glintDay()); $('glintNightOut').textContent = pct(Number(glintNightEl.value)); };
+for (const el of [glintEl, glintNightEl]) el.addEventListener('input', () => { el.dataset.moved = '1'; showGlints(); terrain?.setSparkle?.(glintDay(), Number(glintNightEl.value)); });
+showGlints();
 shadowEl.value = String(shadowIdx);
 shadowOut.textContent = SHADOW_LABELS[shadowIdx];
 const statsEl = $('stats'), autoBtn = $('autowalk');
@@ -142,7 +201,7 @@ const loading = (step, pct) => {
   if (step) { document.getElementById('dl-loader-step').textContent = step; document.getElementById('dl-loader-fill').style.width = pct + '%'; }
   else document.getElementById('dl-loader-fill').style.width = '100%';
 };
-if (!showHud) $('hud').style.display = 'none';
+if (!showHud) { $('hud').style.display = 'none'; $('hud-gear').style.display = 'none'; }
 const view = params.has('view') ? nums('view') : null;
 
 // Lighting kit: one module behind the contract in lighting/README.md. Falls back to "basic".
@@ -187,9 +246,26 @@ if (!lighting) {
 }
 if (fallback) console.warn(`Lighting kit "${wanted}" unavailable (${fallbackWhy}); using basic.`);
 hourEl.value = lighting.hour;
-const showHour = () => { const h = lighting.hour; $('hourOut').textContent = `${Math.floor(h)}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
+const showHour = () => { const h = lighting.hour; $('hourOut').textContent = `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
 showHour();
 hourEl.addEventListener('input', () => { lighting.setHour(Number(hourEl.value)); showHour(); });
+for (const b of document.querySelectorAll('#hud [data-hour]')) b.addEventListener('click', () => { lighting.setHour(Number(b.dataset.hour)); hourEl.value = lighting.hour; showHour(); });
+// The day runs by itself, as in the directed-lighting demo, and can be stopped: day=<minutes for 24 hours> in
+// the URL, 0 for stopped. It starts stopped when the URL fixes the hour or the view (the capture tools and the
+// tests want a still sun), and at 12 minutes otherwise.
+const dayEl = $('dayLen'), dayRunBtn = $('dayRun');
+let dayMinutes = params.has('day') ? Number(params.get('day')) : params.has('hour') || params.has('view') || !showHud ? 0 : 12, dayResume = 12, hourShown = 0;
+if (![...dayEl.options].some((o) => Number(o.value) === dayMinutes)) dayEl.add(new Option(`${dayMinutes} min`, String(dayMinutes)));
+const applyDay = () => {
+  if (dayMinutes > 0) dayResume = dayMinutes;
+  dayEl.value = String(dayMinutes);
+  dayRunBtn.textContent = dayMinutes > 0 ? 'Day: running' : 'Day: stopped';
+  dayRunBtn.classList.toggle('active', dayMinutes > 0);
+  lighting.setDayMinutes?.(dayMinutes);
+};
+applyDay();
+dayEl.addEventListener('change', () => { dayMinutes = Number(dayEl.value); dayEl.blur(); applyDay(); });
+dayRunBtn.addEventListener('click', () => { dayMinutes = dayMinutes > 0 ? 0 : dayResume; applyDay(); });
 if (lighting.rig) $('helpKit').textContent = ' · B lighting kit on/off';
 
 const applyObjectShadows = () => {
@@ -215,8 +291,9 @@ const rebuildLighting = () => {
   const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, hour: curHour };
   lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
   if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
+  lighting.setDayMinutes?.(dayMinutes);
   lighting.update(0, target);
-  terrain?.setSun(lighting.sunDirection, lighting.sunColor);
+  terrain?.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);
   grass?.setSun(lighting.sunDirection);
   trees?.setSun?.(lighting.sunDirection);
 };
@@ -228,7 +305,7 @@ shadowEl.addEventListener('change', () => {
 });
 // Fog + god rays on/off. Only the directed kit has them; under the basic kit the button is hidden.
 const volBtn = $('volumetrics');
-const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.style.display = kitName === 'directed' ? '' : 'none'; };
+const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.classList.toggle('active', volumetricsOn); volBtn.style.display = kitName === 'directed' ? '' : 'none'; shadowEl.disabled = kitName !== 'directed'; };
 volumetricsOn = lighting.volumetrics ?? volumetricsOn; // a kit=<json> override wins at start
 showVolumetrics();
 volBtn.addEventListener('click', () => { volumetricsOn = !volumetricsOn; showVolumetrics(); rebuildLighting(); applyObjectShadows(); });
@@ -327,7 +404,7 @@ async function buildWorld() {
   const next = createDuneTerrain({
     renderer, macro: field, detail,
     // terrain=<json> passes extra adapter options through (for tuning from the URL).
-    options: { baseCell, windDir, levels, grid, detailGain, detailErode: 2, detailMaps, floorMaps, rippleStrength: 1.0, ...JSON.parse(params.get('terrain') || '{}') },
+    options: { baseCell, windDir, levels, grid, detailGain, detailErode: 2, detailMaps, floorMaps, rippleStrength: 1.0, trail: params.get('walktrail') !== '0', clumps: Number($('clumps').value), sparkle: glintDay(), sparkleNight: Number(glintNightEl.value), ...JSON.parse(params.get('terrain') || '{}') },
   });
   if (sandHex !== null) next.setColors({ sand: sandHex });
   scene.add(next.mesh);
@@ -432,14 +509,46 @@ let printsOn = params.get('prints') !== '0';
 const printsBtn = $('prints');
 function applyPrints() {
   printsBtn.textContent = `Footprints: ${printsOn ? 'ON' : 'OFF'}`;
+  printsBtn.classList.toggle('active', printsOn);
   terrain?.setTrample(printsOn ? 0.12 : 0);
-  if (prints) prints.mesh.visible = printsOn;
+  terrain?.setTrail?.(printsOn);
+  // The trail pressed into the sand replaces the flat print decals; those stay for trail= (the match-shots) and
+  // for walktrail=0.
+  if (prints) prints.mesh.visible = printsOn && (params.get('walktrail') === '0' || params.has('trail'));
 }
 printsBtn.addEventListener('click', () => { printsOn = !printsOn; applyPrints(); });
 autoBtn.addEventListener('click', () => {
   autoWalk = !autoWalk;
   autoBtn.textContent = `Auto-walk: ${autoWalk ? 'ON' : 'OFF'}`;
+  autoBtn.classList.toggle('active', autoWalk);
 });
+
+// Each amount slider shows its value beside it.
+for (const id of ['rockAmt', 'bushAmt', 'treeAmt', 'plantAmt']) {
+  const el = $(id), out = el.parentElement.querySelector('output'), show = () => { out.textContent = Number(el.value).toFixed(2) + '×'; };
+  el.addEventListener('input', show); show();
+}
+// (?) notes: one floating note, shown beside the control window (never over its controls), level with whatever
+// is under the pointer or has the keyboard focus.
+const tipEl = $('tip');
+for (const el of document.querySelectorAll('[data-tip]')) {
+  if (el.classList.contains('q')) el.setAttribute('aria-label', el.dataset.tip);
+  const show = () => {
+    tipEl.textContent = el.dataset.tip;
+    const r = el.getBoundingClientRect(), edge = (el.closest('#hud') || el).getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    let x = edge.left - w - 10; if (x < 8) x = Math.min(innerWidth - w - 8, edge.right + 10);
+    tipEl.style.left = Math.max(8, x) + 'px';
+    tipEl.style.top = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2)) + 'px';
+    tipEl.classList.add('on');
+  };
+  const hide = () => tipEl.classList.remove('on');
+  el.addEventListener('mouseenter', show); el.addEventListener('focus', show);
+  el.addEventListener('mouseleave', hide); el.addEventListener('blur', hide);
+}
+const gearBtn = $('hud-gear'), hudEl = $('hud');
+const toggleHud = () => { hudEl.hidden = !hudEl.hidden; gearBtn.setAttribute('aria-expanded', String(!hudEl.hidden)); };
+gearBtn.addEventListener('click', () => { toggleHud(); gearBtn.blur(); });
+addEventListener('keydown', (e) => { if (e.code === 'F2' && showHud) { e.preventDefault(); toggleHud(); } });
 
 let readyFrames = 0;
 await rebake();
@@ -469,7 +578,9 @@ renderer.setAnimationLoop(() => {
     }
     body.y = terrain.heightAt(body.x, body.z) ?? 0;
     player.position.set(body.x, body.y, body.z);
-    if (printsOn) prints?.walk(body.x, body.z);
+    // The capsule's shade on the ground at its foot (a ball the size of its lower end).
+    if (player.visible) terrain.setWalker?.(body.x, body.y + 0.34, body.z, 0.36); else terrain.setWalker?.(0, -1e4, 0);
+    if (printsOn) { if (params.get('walktrail') === '0') prints?.walk(body.x, body.z); else terrain.walk?.(body.x, body.z); }
 
     // Camera behind capsule, clamped above terrain
     const cy = Math.cos(camPitch);
@@ -488,7 +599,8 @@ renderer.setAnimationLoop(() => {
   trees?.update(camera);
   horizon?.update(camera);
   lighting.update(dt, target);
-  terrain.setSun(lighting.sunDirection, lighting.sunColor);
+  if (dayMinutes > 0 && showHud && now - hourShown > 250) { hourShown = now; hourEl.value = lighting.hour; showHour(); }
+  terrain.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);
   grass?.setSun(lighting.sunDirection);
   trees?.setSun?.(lighting.sunDirection);
   lighting.render();
@@ -505,7 +617,7 @@ renderer.setAnimationLoop(() => {
       `Bake: ${lastBakeMs.toFixed(1)} ms | FPS: ${fps.toFixed(0)} | GPU: ${gpuMs.toFixed(2)} ms\n` +
       `Pos: (${body.x.toFixed(1)}, ${body.y.toFixed(2)}, ${body.z.toFixed(1)}) m\n` +
       `Slope: ${slopeDeg.toFixed(1)}° | Slip: ${(mk.slip * 100).toFixed(0)}% | Ripple: ${(mk.ripple * 100).toFixed(0)}%\n` +
-      `Lighting: ${kitName}${fallback ? ` (fallback: "${wanted}" unavailable)` : ''} | Compute/frame: 0`;
+      `Lighting: ${kitName}${fallback ? ` (fallback: "${wanted}" unavailable)` : ''}\nCompute/frame: ${dayMinutes > 0 ? 'dune shadows (sun moving)' : '0'}`;
   }
   if (!window.__DEMO_READY && ++readyFrames > 4) { window.__DEMO_READY = { bakeMs: lastBakeMs, pos: { ...body } }; loading(); }
 });

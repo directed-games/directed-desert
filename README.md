@@ -77,6 +77,20 @@ terrain.setSun(sunDirection);   // unit vector toward the sun: drives kilometre-
 
 `levels` and `grid` set the view distance and mesh density (each level doubles the reach; this setup draws 8 km). `smooth` rounds the grid staircase off crest lines (worth it on coarse cells seen from a distance). `wavelength` is the final crest spacing: dunes coarsen as they mature, and the bake compensates for it.
 
+## A walker in the sand
+
+```js
+const terrain = createDuneTerrain({ renderer, macro, detail, options: { trail: true } });
+
+// per frame
+terrain.walk(player.x, player.z);                        // presses footprints into the sand behind the walker
+terrain.setWalker(player.x, player.y + 0.35, player.z);  // soft shade on the ground at the walker's feet
+```
+
+Footprints are kept on a small grid that follows the walker (filled on the CPU, no compute pass). They fade after a minute or two (`trailLife`) and are made wherever loose sand shows, including the thin sheets of sand lying on the hard floor, but not on the bare floor itself. They are shading only: `heightAt` does not change.
+
+Single grains glint in the sun out to about 45 m, and not in any shadow: `sparkle` sets how strongly by day and `sparkleNight` under the moon (1 is 100%; the defaults are 0.9 and 1.5; `setSparkle(day, night)` at run time, 0 for none). Pass how dark it is, 0 by day to 1 at night, as the third argument of `setSun` (the lighting kits report it as `lighting.dark`) and the strength moves from one to the other. `clumps` (off by default) adds millimetre-scale patches of colour and slope close to the eye.
+
 ## Photo detail (optional, supplied by you)
 
 The library ships no textures, but the adapter can layer your own scanned detail over the procedural sand:
@@ -219,7 +233,7 @@ npm run blind -- --refs <dir>   # Build a photo-or-render quiz from those render
 ```
 
 Demo pages (via `npm run serve`):
-- `/demo/index.html` — walkable 3D WebGPU desert: preset, mode (physics or fast), seed, sand colour and time of day, with in-place re-bake. URL parameters make a view reproducible: `preset`, `mode`, `seed`, `lighting=directed|basic`, `look`, `hour`, `color=<hex>`, `hud=0`, `grass=0`, `horizon=0`, `trail=x,z,x,z,...`, `cam=x,z,yaw,pitch,dist` (orbit, radians), `view=x,y,z,yaw,pitch,fov` (free camera, y above terrain, degrees), `kit=<json>` (extra lighting-kit options). `B` toggles the directed kit on and off.
+- `/demo/index.html` — walkable 3D WebGPU desert with a control window (top right, F2 hides it; every control has a (?) note saying what it changes): preset, mode (physics or fast), seed and sand colour with in-place re-bake; time of day, with a day that runs by itself and can be stopped; amounts of rocks, bushes, trees and grass; sand skirts, clumps and glints by day and by night; shadow quality, fog and god rays. URL parameters make a view reproducible: `preset`, `mode`, `seed`, `lighting=directed|basic`, `look`, `hour`, `day=<minutes for a full day, 0 for stopped>` (the day starts stopped when `hour`, `view` or `hud=0` is given, and at 12 minutes otherwise), `glints=` and `glintsnight=` (0 to 3), `clumps=`, `skirts=`, `shadows=`, `volumetrics=0`, `walktrail=0`, `color=<hex>`, `hud=0`, `grass=0`, `horizon=0`, `trail=x,z,x,z,...`, `cam=x,z,yaw,pitch,dist` (orbit, radians), `view=x,y,z,yaw,pitch,fov` (free camera, y above terrain, degrees), `kit=<json>` (extra lighting-kit options). `B` toggles the directed kit on and off.
 - `/demo/gallery.html` — 5-panel preset & mask gallery (`transverse`, `barchan`, `linear`, `star`, flat/stabilised masks)
 - `/demo/heightmap.html` — plain 2D heightmap / mask inspector for fast mode
 - `/test/index.html` — interactive WebGPU acceptance test runner

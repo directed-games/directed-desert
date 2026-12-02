@@ -38,7 +38,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const sunDirection = new THREE.Vector3();
   const sunColor = new THREE.Color().copy(sun.color).multiplyScalar(sun.intensity);
   const centre = new THREE.Vector3();
-  let hour = 16;
+  let hour = 16, rate = 0;
 
   // Simple arc: sunrise 6, sunset 18, rising in -X/+Z and setting in +X/-Z, tilted off the vertical.
   function setHour(h) {
@@ -55,7 +55,10 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     sunColor,
     get hour() { return hour; },
     setHour,
+    /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. */
+    setDayMinutes(m) { rate = m > 0 ? 24 / (m * 60) : 0; },
     update(dt, target) {
+      if (rate) setHour(hour + dt * rate);
       centre.copy(target ?? camera.position);
       sun.position.copy(centre).addScaledVector(sunDirection, SUN_DIST);
       sun.target.position.copy(centre);

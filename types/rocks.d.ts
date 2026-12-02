@@ -33,6 +33,7 @@ export interface DuneRocksOptions {
 export interface DuneRocks {
   mesh: THREE.Group;
   update(camera: THREE.Camera): void;
+  /** Instances drawn this frame, after culling and levels of detail (not the number placed). */
   readonly count: number;
   setColor(color: THREE.ColorRepresentation): void;
   setAmount(amount: number): void;
