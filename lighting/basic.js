@@ -1,6 +1,7 @@
 // Lighting kit "basic": plain three.js sun + hemisphere fill + fog. No dependencies beyond three.
 // Implements the lighting contract in lighting/README.md; it is the fallback when no other kit is installed.
 import * as THREE from 'three/webgpu';
+import { steadyShadow } from './shadow-filter.js';
 
 const SKY = 0xdcc29e;
 const SHADOW_HALF = 90; // metres covered by the sun shadow map around the target
@@ -29,6 +30,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   // Small biases: the terrain does not cast into the map, so nothing needs a large one, and a large one
   // detaches each object's shadow from its foot.
   sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.012;
+  if (options.steadyShadows !== false) steadyShadow(sun, 3); // no per-pixel noise on shadow edges (shadow-filter.js)
   const sc = sun.shadow.camera;
   sc.near = 10; sc.far = 450;
   sc.left = -SHADOW_HALF; sc.right = SHADOW_HALF; sc.top = SHADOW_HALF; sc.bottom = -SHADOW_HALF;

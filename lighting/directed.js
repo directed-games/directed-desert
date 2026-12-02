@@ -6,6 +6,7 @@ import {
   screenUV, convertToTexture,
 } from 'three/tsl';
 import { createRenderer as createKitRenderer, createDirectedLighting, ATMOSPHERE } from 'directed-lighting';
+import { steadyShadow } from './shadow-filter.js';
 
 // Default look: clear desert air under the kit's physical sky, with no colour grade, so sand colours can be
 // judged against reference photos. The kit's own defaults are hazy weather with heavy fog and clouds.
@@ -147,7 +148,7 @@ export async function createRenderer({ trackTimestamp = false, ...options } = {}
 }
 
 export function createLighting({ renderer, scene, camera, options = {} }) {
-  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, volumetrics = true, ...kitOptions } = options;
+  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, volumetrics = true, steadyShadows = true, ...kitOptions } = options;
   const shadowQuality = resolveShadowQuality(shadowOpt);
   const shadowPreset = SHADOW_PRESETS[shadowQuality];
   const night = { ...NIGHT, ...nightOpt };
@@ -194,6 +195,10 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     rig.dispose();
     throw e;
   }
+  // Shadow edges without the per-pixel noise of three's own filter (see shadow-filter.js): with the day
+  // running, or the camera moving, that noise made every plant's shadow flicker. options.steadyShadows:
+  // false gives three's filter back.
+  if (steadyShadows && rig.sky.sun) steadyShadow(rig.sky.sun, 5);
 
   // The kit draws the sun as a flat, hard-edged disc about 2.5 degrees across. A camera never records the sun
   // like that: it blows out to a small white core that falls off smoothly into glare. The disc is fixed inside

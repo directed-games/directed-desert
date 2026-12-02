@@ -9,6 +9,8 @@ export interface LightingOptions {
   look?: string;
   /** Shadow quality tier (directed kit: 'off' | 'low' | 'mid' | 'high' | 'super' | 'super-duper', or 0..5). */
   shadowQuality?: ShadowQuality | number;
+  /** Shadow edges filtered without per-pixel noise (lighting/shadow-filter.js), so shadows do not flicker when the sun or the camera moves. Default true; false gives three's own filter. */
+  steadyShadows?: boolean;
 }
 
 /** The contract every lighting kit in lighting/ implements. See lighting/README.md. */
