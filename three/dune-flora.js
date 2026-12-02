@@ -318,7 +318,7 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
   const mkInst = (g, mat, cap, cast) => {
     if (!g) return null;
     const m = new THREE.InstancedMesh(g, mat, cap);
-    m.castShadow = cast; m.receiveShadow = false; m.frustumCulled = false; m.count = 0;
+    m.castShadow = cast; m.receiveShadow = false; m.frustumCulled = false; m.count = 0; m.visible = false;
     group.add(m); allMeshes.push(m);
     return m;
   };
@@ -494,22 +494,31 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
           if (barkFarM[v] && cBF[v] < barkFarM[v].instanceMatrix.count) barkFarM[v].setMatrixAt(cBF[v]++, m4);
           if (leafFarM[v] && cLF[v] < leafFarM[v].instanceMatrix.count) leafFarM[v].setMatrixAt(cLF[v]++, m4);
         }
-        if (far && far.visible && nf < o.max && dist > o.farShadowFrom * 0.7) far.geometry.attributes.inst.setXYZW(nf++, x, y + 0.03 + dist * 0.0004, z, habits[v].height * sc);
+        if (far && o.farShadowFrom > 0 && nf < o.max && dist > o.farShadowFrom * 0.7) far.geometry.attributes.inst.setXYZW(nf++, x, y + 0.03 + dist * 0.0004, z, habits[v].height * sc);
         if (mounds && skirtScale > 0.01 && dist < 110) { const mr = d[k + 9] * fade * skirtScale; tmpN[0] = d[k + 11]; tmpN[1] = d[k + 12]; tmpN[2] = d[k + 13]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
       }
     }
 
+    const commit = (m, n) => {
+      if (!m) return;
+      m.count = n; m.visible = n > 0;
+      if (n > 0) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, n * 16); m.instanceMatrix.needsUpdate = true; }
+    };
     total = 0;
     for (let v = 0; v < V; v++) {
       for (let l = 0; l < LODS; l++) {
-        if (barkM[l][v]) { barkM[l][v].count = cB[l][v]; barkM[l][v].instanceMatrix.needsUpdate = true; total += cB[l][v]; }
-        if (leafM[l][v]) { leafM[l][v].count = cL[l][v]; leafM[l][v].instanceMatrix.needsUpdate = true; }
+        commit(barkM[l][v], cB[l][v]); total += cB[l][v];
+        commit(leafM[l][v], cL[l][v]);
       }
-      if (barkFarM[v]) { barkFarM[v].count = cBF[v]; barkFarM[v].instanceMatrix.needsUpdate = true; total += cBF[v]; }
-      if (leafFarM[v]) { leafFarM[v].count = cLF[v]; leafFarM[v].instanceMatrix.needsUpdate = true; }
+      commit(barkFarM[v], cBF[v]); total += cBF[v];
+      commit(leafFarM[v], cLF[v]);
     }
     mounds?.end();
-    if (far) { far.geometry.instanceCount = nf; far.geometry.attributes.inst.needsUpdate = true; }
+    if (far) {
+      far.geometry.instanceCount = nf;
+      far.visible = nf > 0 && o.farShadowFrom > 0;
+      if (nf > 0) { const ia = far.geometry.attributes.inst; ia.clearUpdateRanges(); ia.addUpdateRange(0, nf * 4); ia.needsUpdate = true; }
+    }
   }
 
   function setShadowQuality({ enabled = true, maxDist = shadowDist, lod0Leaves = true, farShadowFrom = null } = {}) {

@@ -24,6 +24,10 @@ export interface Lighting {
   night?: boolean;
   /** Optional: true while volumetric fog and god rays are on (directed kit; option `volumetrics`, default true). */
   volumetrics?: boolean;
+  /** Optional: current daytime horizon heat haze strength (directed kit; 0 off, 1 default). */
+  heatHaze?: number;
+  /** Optional: live toggle/scale for daytime horizon heat haze (0 off, 1 default). */
+  setHeatHaze?(amount: number): void;
   /** Optional: how far into the night it is, 0 (day) to 1 (night). Pass it to the terrain's setSun as the third argument. */
   dark?: number;
   readonly hour: number;

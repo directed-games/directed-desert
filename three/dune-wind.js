@@ -302,7 +302,7 @@ export function createDuneWind({ terrain, options = {} }) {
     ph.x = (ph.x + travel) % WRAP; ph.y = (ph.y + travel * 0.6 / 120) % 256; ph.z = (ph.z + travel * 0.8 / 31) % 256;
     camera.getWorldDirection(dir);
     const cx = camera.position.x, cz = camera.position.z, moved = Math.hypot(cx - lastX, cz - lastZ);
-    if (!dirty && !pending && moved < 1 && dir.dot(lastDir) > 0.99996) return;
+    if (!dirty && !pending && moved < 1 && dir.dot(lastDir) > 0.998) return;
     const cold = Number.isNaN(lastX) || moved > 200;
     lastX = cx; lastZ = cz; lastDir.copy(dir); dirty = false; pending = false;
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -341,7 +341,10 @@ export function createDuneWind({ terrain, options = {} }) {
       }
     }
     drawn = geo.instanceCount = n;
-    A.needsUpdate = B.needsUpdate = true;
+    if (n > 0) {
+      A.clearUpdateRanges(); A.addUpdateRange(0, n * 4); A.needsUpdate = true;
+      B.clearUpdateRanges(); B.addUpdateRange(0, n * 4); B.needsUpdate = true;
+    }
   }
 
   return {

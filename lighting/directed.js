@@ -58,7 +58,7 @@ export const SHADOW_PRESETS = {
     label: 'High',
     sunShadows: true,
     farShadowFrom: 190,
-    settings: { shadowFar: '200-m', cascades: 'four-cascades', shadowMap: '2048', contact: 'half-resolution', ao: 'off' },
+    settings: { shadowFar: '200-m', cascades: 'four-cascades', shadowMap: '2048', contact: 'off', ao: 'off' },
     rocks: { enabled: true, maxDist: 110, minSize: 0.07 },
     bushes: { enabled: true, maxDist: 100, lod0Leaves: true },
     trees: { enabled: true, maxDist: 205, lod0Leaves: true, farShadowFrom: 190 },
@@ -68,7 +68,7 @@ export const SHADOW_PRESETS = {
     label: 'Super',
     sunShadows: true,
     farShadowFrom: 280,
-    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'full-resolution', ao: 'off' },
+    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'off', ao: 'off' },
     rocks: { enabled: true, maxDist: 140, minSize: 0 },
     bushes: { enabled: true, maxDist: 130, lod0Leaves: true },
     trees: { enabled: true, maxDist: 300, lod0Leaves: true, farShadowFrom: 280 },
@@ -78,7 +78,7 @@ export const SHADOW_PRESETS = {
     label: 'Super Duper',
     sunShadows: true,
     farShadowFrom: 280,
-    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'full-resolution', ao: 'half-resolution-16-samples-temporal' },
+    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'off', ao: 'half-resolution-16-samples-temporal' },
     rocks: { enabled: true, maxDist: 140, minSize: 0 },
     bushes: { enabled: true, maxDist: 160, lod0Leaves: true },
     trees: { enabled: true, maxDist: 320, lod0Leaves: true, farShadowFrom: 280 },
@@ -291,10 +291,10 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   // The scene camera's matrices as uniforms: inside the post chain the built-in camera nodes are the
   // full-screen quad's camera, not this one.
   const uHeat = uniform(0), uProj = uniform(camera.projectionMatrix), uWorld = uniform(camera.matrixWorld);
-  let hazed = null;
+  let heatAmt = Math.max(0, Number(heatHaze) || 0), hazed = null;
   const addHaze = () => {
     const p = rig.post;
-    if (!(heatHaze > 0) || !p || !p.pipeline || !p.scenePass || p === hazed) return;
+    if (!(heatAmt > 0) || !p || !p.pipeline || !p.scenePass || p === hazed) return;
     hazed = p;
     const src = convertToTexture(p.pipeline.outputNode);
     p.pipeline.outputNode = Fn(() => {
@@ -378,12 +378,20 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     setSandstorm(amount) { if (rig.setSandstorm) { storm = Math.min(1, Math.max(0, amount)); rig.setSandstorm(amount); } },
     /** True while the kit's volumetric fog and god rays are on (options.volumetrics). */
     volumetrics: !!volumetrics,
+    /** Current heat haze strength (0 off, 1 default). */
+    get heatHaze() { return heatAmt; },
+    /** Live toggle/scale for daytime horizon heat shimmer and mirage (0 off, 1 default). */
+    setHeatHaze(v) {
+      heatAmt = Math.max(0, Number(v) || 0);
+      if (heatAmt > 0) addHaze();
+      uHeat.value = isNight ? 0 : heatAmt * Math.min(1, Math.max(0, (sunDirection.y - 0.2) / 0.5));
+    },
     setHour(h) { rig.daylight.setHour(h); sunDirection.copy(rig.sky.sunDir); readSun(); },
     update(dt, target) {
       rig.update(dt, target ? { target } : undefined); sunDirection.copy(rig.sky.sunDir); readSun(); placeGlare();
       placeStars();
       addHaze(); // the kit rebuilds its post chain when a setting changes
-      uHeat.value = isNight ? 0 : heatHaze * Math.min(1, Math.max(0, (sunDirection.y - 0.2) / 0.5));
+      uHeat.value = isNight ? 0 : heatAmt * Math.min(1, Math.max(0, (sunDirection.y - 0.2) / 0.5));
     },
     render() { rig.render(); },
     dispose() {
