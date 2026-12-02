@@ -20,6 +20,13 @@ export interface DuneFloraOptions {
   mounds?: boolean;
   /** Scale of wind-blown sand skirts around bushes/trees, 0..1.2 (default 1). */
   sandSkirts?: number;
+  /**
+   * Branches thinner than a pixel are drawn wider with matching partial coverage (alpha to coverage), so far
+   * plants do not shimmer when the camera moves. 'auto' (default): on in a multisampled pass into a render
+   * target (the directed lighting kit), off when drawing straight to the canvas. true: on wherever there is
+   * multisampling. false: off.
+   */
+  thinBranches?: boolean | 'auto';
   /** Trees: distance in metres from which a soft ground shadow stands in for the shadow map (default 280; 0 off). Match it to your shadow distance. */
   farShadowFrom?: number;
   /** Bushes only: steepest ground they grow on, degrees. */

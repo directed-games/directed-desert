@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, vec2, vec3, float, mix, dot, attribute, uv, texture, normalMap, positionLocal, normalLocal, transformNormalToView,
   smoothstep, uniform, sin, time, instanceIndex, positionWorld, cameraPosition, length, varying, max, abs, step,
+  cameraProjectionMatrix, screenSize, ceil,
 } from 'three/tsl';
 
 function hash(x, z, s) {
@@ -70,7 +71,7 @@ function growPlant(seed, p, lod = 0) {
       const ang = (k / SIDES) * Math.PI * 2, cx = Math.cos(ang), sx = Math.sin(ang);
       const nx = a.x * cx + b.x * sx, ny = a.y * cx + b.y * sx, nz = a.z * cx + b.z * sx;
       B.pos.push(c.x + nx * r, c.y + ny * r, c.z + nz * r); B.nor.push(nx, ny, nz);
-      B.tone.push(0, t); B.col.push(cBark.r, cBark.g, cBark.b); B.uvs.push((k / SIDES) * rep, v);
+      B.tone.push(r, t); B.col.push(cBark.r, cBark.g, cBark.b); B.uvs.push((k / SIDES) * rep, v);
     }
     return first;
   };
@@ -80,7 +81,7 @@ function growPlant(seed, p, lod = 0) {
     const tip = B.pos.length / 3;
     B.pos.push(c.x + dir.x * r * 0.45, c.y + dir.y * r * 0.45, c.z + dir.z * r * 0.45);
     B.nor.push(dir.x, dir.y, dir.z);
-    B.tone.push(0, t); B.col.push(cBark.r, cBark.g, cBark.b); B.uvs.push(0.5, v);
+    B.tone.push(r, t); B.col.push(cBark.r, cBark.g, cBark.b); B.uvs.push(0.5, v);
     for (let k = 0; k < SIDES; k++) B.idx.push(rEnd + k, rEnd + k + 1, tip);
   };
   const TILE = 0.7;
@@ -241,7 +242,38 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     return c.mul(vec3(uBark)).mul(mix(float(0.75), float(1.25), t.y)).mul(streak.mul(0.2).add(blotch.mul(0.12)).mul(wood).add(1.0));
   })();
   if (barkNrm) barkMat.normalNode = normalMap(texture(barkNrm, uv()).depth(attribute('blayer', 'float')), vec2(o.barkRelief));
-  barkMat.positionNode = windPos();
+  // Branches thinner than a pixel. A shrub's twigs are 1 to 20 mm wide and a pixel 50 m off is 6 cm, so one of
+  // a pixel's four samples caught a twig now and then: far shrubs were dotted lines that shimmered whenever
+  // the camera moved. A branch under three quarters of a pixel wide is now drawn wider and covers fewer of
+  // the samples (alpha to coverage) to match, so it holds still. Four samples give coverage in quarters,
+  // rounded to the nearest (measured: an alpha under 1/8 draws nothing), so the coverage is an exact quarter,
+  // the next above the branch's width in pixels, and the width follows from it: 0.75 to 1 pixel, times THIN.
+  // THIN: widened branches cover the same samples of a pixel, so where they cross they hide one another more
+  // than thin ones did; 1.3 keeps a shrub as dark as it was (summed over a view: 101% of before; 90% at 1).
+  // The radius rides in tone.x; positionLocal and normalLocal are already through the instance transform
+  // here, and the normal's length is 1 / the instance's scale. The shadow map keeps the true width.
+  // Where it is on (o.thinBranches, checked when the shader is built): by default only in a multisampled pass
+  // into a render target, as the directed kit's. Without multisampling coverage is all or nothing and thin
+  // branches would vanish. Drawn straight to the canvas (the basic kit) it stays off, because coverage is
+  // written as alpha and three's output pass takes that alpha for transparency: shrubs came out 16 to 27%
+  // darker (and on a see-through canvas the page showed through them). true forces it on wherever there is
+  // multisampling, false turns it off.
+  const THIN = 1.3, msaa = (b) => {
+    const t = o.thinBranches ?? 'auto', rt = b.renderer.getRenderTarget();
+    return !!t && (t === true ? ((rt || b.renderer).samples || 0) > 1 : !!rt && rt.samples > 1);
+  };
+  const twigCover = (p) => {
+    const w = attribute('tone', 'vec2').x.div(max(length(normalLocal), 1e-4)).mul(cameraProjectionMatrix.element(1).y.mul(screenSize.y)).div(max(length(p.sub(cameraPosition)), 1e-3));
+    return ceil(w.mul(4.0)).mul(0.25).clamp(0.25, 1.0);
+  };
+  barkMat.positionNode = Fn((b) => {
+    if (!msaa(b)) return windPos();
+    const p = windPos(), il = max(length(normalLocal), 1e-4), a = twigCover(p);
+    return p.add(normalLocal.div(il.mul(il)).mul(attribute('tone', 'vec2').x).mul(a.lessThan(0.99).select(float(THIN).div(a).sub(1.0), float(0.0))));
+  })();
+  barkMat.castShadowPositionNode = windPos();
+  barkMat.opacityNode = Fn((b) => (msaa(b) ? varying(twigCover(positionLocal)) : float(1.0)))();
+  barkMat.alphaToCoverage = true;
 
   // Leaf material: DoubleSide, NO bark textures or normalMap (eliminates TBN derivatives & texture fetches on leaves).
   const leafMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
