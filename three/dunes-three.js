@@ -3,10 +3,10 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, uniform, texture, textureLoad, textureStore, ivec2, uvec2, int, uint, float, vec2, vec3, vec4,
-  positionLocal, modelWorldMatrix, cameraViewMatrix, instanceIndex, struct,
+  positionLocal, normalLocal, modelWorldMatrix, cameraViewMatrix, instanceIndex, struct,
   floor, mod, fract, abs, max, min, mix, clamp, smoothstep, dot, normalize, sqrt, cos,
   fwidth, dFdx, dFdy, varying, step, length, pow, Loop, screenCoordinate,
-  positionWorld, cameraPosition, normalWorld, log2, exp2, exp, sin, uv as uvNode,
+  positionWorld, cameraPosition, normalWorld, normalWorldGeometry, log2, exp2, exp, sin, uv as uvNode,
 } from 'three/tsl';
 
 // Cheap procedural noise. The MaterialX Perlin nodes cost several times more per call, and the sand shader
@@ -750,11 +750,11 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
     return t;
   })() : null;
-  const trailEval = trailTex ? Fn(() => {
+  // The prints at a world position, where `sand` says how much loose sand there is to take them: for the terrain,
+  // and for the sand banked round rocks and plants (sandMounds), which the walker crosses as well.
+  const trailAt = (xz, sand) => Fn(() => {
     const TN = opts.trailSize, STRIDE = 1.4, DEEP = 0.02;
-    const xz = vWorldXZ, out = vec3(0.0).toVar(), far = length(xz.sub(cameraPosition.xz));
-    // Sand takes prints; the hard floor does not, except where a sheet of loose sand lies over it.
-    const sand = float(1.0).sub(fragBase.x.mul(float(1.0).sub(smoothstep(0.35, 0.65, fragBase.y))));
+    const out = vec3(0.0).toVar(), far = length(xz.sub(cameraPosition.xz));
     If(uTrailOn.mul(step(far, 16.0)).mul(sand).greaterThan(0.01), () => {
       const g = xz.div(opts.trailCell).sub(0.5), b = floor(g), w = g.sub(b);
       const best = vec3(10.0, 0.0, -1e5).toVar(), head = vec2(1.0, 0.0).toVar(); // (side offset, distance walked, time) and heading
@@ -792,7 +792,9 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       out.assign(vec3(db.mul(head.x).sub(da.mul(head.y)).mul(DEEP / e), da.mul(head.x).add(db.mul(head.y)).mul(DEEP / e), h0.y).mul(there));
     });
     return out; // (slope along x, slope along z, how far inside a print)
-  })() : null;
+  })();
+  // Sand takes prints; the hard floor does not, except where a sheet of loose sand lies over it.
+  const trailEval = trailTex ? trailAt(vWorldXZ, float(1.0).sub(fragBase.x.mul(float(1.0).sub(smoothstep(0.35, 0.65, fragBase.y))))) : null;
   // Single-pass bare-gated hex-tiled floor evaluation: computes both albedo and slope+height in one floorHex pass,
   // skipped completely on pure sand dunes (bare <= 0.001). Explicit dFdx/dFdy are computed before the branch so
   // textureSampleGrad remains valid in non-uniform control flow.
@@ -1402,7 +1404,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     g.setIndex(idx); g.computeVertexNormals();
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0, side: THREE.FrontSide });
-    mat.colorNode = vec3(colors.sand);
+    // The walker's prints carry on over the bank: it is sand like the rest. Same slope and darkening as the terrain's.
+    const tr = trailTex && trailAt(positionWorld.xz, float(1.0));
+    mat.colorNode = tr ? vec3(colors.sand).mul(float(1.0).sub(tr.z.mul(0.06))) : vec3(colors.sand);
+    if (tr) mat.normalNode = normalize(cameraViewMatrix.mul(vec4(normalWorldGeometry.sub(vec3(tr.x, 0.0, tr.y)), 0.0)).xyz);
     mat.opacityNode = Fn(() => {
       const a = smoothstep(1.0, 0.55, uvNode().x);
       const near = float(1.0).sub(smoothstep(2.0, 9.0, length(cameraPosition.sub(positionWorld))));
@@ -1414,6 +1419,14 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       return out;
     })();
     mat.alphaToCoverage = true;
+    // Every vertex stands on the ground under it, plus the bank's own height there. Laid as a stiff dish on the
+    // slope at its middle, a bank on curved ground went under the sand on one side and was cut off along a
+    // straight line. (positionLocal and normalLocal are through the instance transform here; the normal's
+    // length is then 1 / the bank's radius.)
+    mat.positionNode = Fn(() => {
+      const p = positionLocal, t = uvNode().x, b = float(1.0).sub(t.mul(t));
+      return vec3(p.x, sampleHeightNode(p.xz).add(b.mul(b).mul(ratio).div(length(normalLocal))).add(0.004), p.z);
+    })();
     if (shadowNode) applyDuneShadow(mat, varying(shadowNode(positionWorld)));
     const mm = new THREE.InstancedMesh(g, mat, cap);
     mm.receiveShadow = true; mm.frustumCulled = false; mm.count = 0; mm.visible = false; mm.name = 'sand-mounds';
