@@ -910,13 +910,17 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   const shadowNode = opts.farShadow ? (canHoriz ? Fn(([p]) => {
     const tap = texture(horizA, uvOf(p.xz, uMacroOrig, uMacroCell, macro.N)).level(0.0);
     const distM = tap.y.mul(uMacroCell);
-    const occ = tap.x.sub(p.y.add(uMacroCell.mul(0.35))).div(distM.mul(0.007).add(0.14));
+    // Reference against max(macroH, p.y) so objects/mounds sitting in detail-dune troughs (where detailH < 0
+    // puts p.y below macroH) match the sunlit terrain instead of false-shadowing pitch black.
+    const refY = max(tap.z, p.y);
+    const occ = tap.x.sub(refY.add(uMacroCell.mul(0.35))).div(distM.mul(0.007).add(0.14));
     return float(1.0).sub(clamp(occ, 0.0, 1.0));
   }) : Fn(([p]) => {
     const hl = max(length(uSun.xz), 1e-3), dir = uSun.xz.div(hl), rise = uSun.y.div(hl);
+    const refY = max(sampleMacroH(p.xz), p.y);
     const occ = float(0).toVar(), t = uMacroCell.mul(1.5).toVar();
     Loop(14, () => {
-      occ.assign(max(occ, sampleMacroH(p.xz.add(dir.mul(t))).sub(p.y.add(uMacroCell.mul(0.35)).add(rise.mul(t))).div(t.mul(0.007).add(0.14))));
+      occ.assign(max(occ, sampleMacroH(p.xz.add(dir.mul(t))).sub(refY.add(uMacroCell.mul(0.35)).add(rise.mul(t))).div(t.mul(0.007).add(0.14))));
       t.mulAssign(1.6);
     });
     return float(1.0).sub(clamp(occ, 0.0, 1.0));

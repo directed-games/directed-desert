@@ -75,6 +75,14 @@ function growPlant(seed, p, lod = 0) {
     return first;
   };
   const tube = (r0, r1) => { for (let k = 0; k < SIDES; k++) { const k1 = k + 1; B.idx.push(r0 + k, r0 + k1, r1 + k, r0 + k1, r1 + k1, r1 + k); } };
+  // Seal branch ends with a small rounded cap so FrontSide culling never reveals hollow forks or tube tips.
+  const cap = (rEnd, c, dir, r, t, v) => {
+    const tip = B.pos.length / 3;
+    B.pos.push(c.x + dir.x * r * 0.45, c.y + dir.y * r * 0.45, c.z + dir.z * r * 0.45);
+    B.nor.push(dir.x, dir.y, dir.z);
+    B.tone.push(0, t); B.col.push(cBark.r, cBark.g, cBark.b); B.uvs.push(0.5, v);
+    for (let k = 0; k < SIDES; k++) B.idx.push(rEnd + k, rEnd + k + 1, tip);
+  };
   const TILE = 0.7;
   const wraps = (r) => Math.max(1, Math.round((2 * Math.PI * r) / TILE));
 
@@ -106,7 +114,7 @@ function growPlant(seed, p, lod = 0) {
   const grow = (start, dir, len, r, depth, hTop) => {
     const segs = lod === 0 ? (depth > 0 ? 3 : 2) : (lod === 1 && depth > 0 ? 2 : 1);
     const c = start.clone(), d = dir.clone(), wr = wraps(r), vStep = (len / segs) / ((2 * Math.PI * r) / wr);
-    let prev = ring(c, d, r * rBoost, Math.min(1, c.y / hTop), 0, wr);
+    let prev = ring(c, d, r * rBoost, Math.min(1, c.y / hTop), 0, wr), endR = r * rBoost;
     const fr = a.clone();
     for (let s = 1; s <= segs; s++) {
       d.x += (rnd() - 0.5) * p.crook; d.y += (rnd() - 0.5) * p.crook - p.droop * 0.12; d.z += (rnd() - 0.5) * p.crook;
@@ -114,11 +122,12 @@ function growPlant(seed, p, lod = 0) {
       if (c.y < p.height * 0.25 && d.y < 0.05) d.y = 0.05 + Math.abs(d.y) * 0.5;
       d.normalize();
       c.addScaledVector(d, len / segs);
-      const rr = r * rBoost * (1 - (s / segs) * (depth > 0 ? 0.3 : 0.75));
-      const cur = ring(c, d, rr, Math.min(1, c.y / hTop), s * vStep, wr, fr);
+      endR = r * rBoost * (1 - (s / segs) * (depth > 0 ? 0.3 : 0.75));
+      const cur = ring(c, d, endR, Math.min(1, c.y / hTop), s * vStep, wr, fr);
       fr.copy(a);
       tube(prev, cur); prev = cur;
     }
+    cap(prev, c, d, endR, Math.min(1, c.y / hTop), segs * vStep);
     if (depth <= 0) {
       const keep = !p.leafSide || tmp.copy(c).setY(0).normalize().dot(side) > 1 - 2 * p.leafSide;
       const leafCnt = lod === 0 ? p.leaves : (lod === 1 ? Math.ceil(p.leaves * 0.35) : Math.min(3, Math.ceil(p.leaves * 0.18)));
@@ -140,7 +149,10 @@ function growPlant(seed, p, lod = 0) {
       b.crossVectors(d, a).normalize();
       const roll = roll0 + (f / fUse) * Math.PI * 2 + (rnd() - 0.5) * 1.2, tilt = p.spread * (0.6 + rnd() * 0.8);
       const nd = d.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(a, Math.sin(tilt) * Math.cos(roll)).addScaledVector(b, Math.sin(tilt) * Math.sin(roll)).normalize();
-      grow(c, nd, len * (0.62 + rnd() * 0.2) * (lod === 2 ? 1.25 : 1), r * 0.63 * (0.85 + rnd() * 0.3), depth - 1, hTop);
+      const childR = r * 0.63 * (0.85 + rnd() * 0.3);
+      // Tuck child branch base inside the capped parent fork so no seam or gap can ever show through.
+      const joint = c.clone().addScaledVector(nd, -childR * rBoost * 0.75).addScaledVector(d, -endR * 0.25);
+      grow(joint, nd, len * (0.62 + rnd() * 0.2) * (lod === 2 ? 1.25 : 1), childR, depth - 1, hTop);
     }
   };
 
@@ -160,13 +172,17 @@ function growPlant(seed, p, lod = 0) {
         if (prev !== null) tube(prev, cur);
         prev = cur;
       }
+      const topR = p.radius * rBoost * 0.55;
+      cap(prev, c, dir, topR, Math.min(1, c.y / p.height), N * vStep);
       const forks = Array.isArray(p.forks) ? p.forks[1] : p.forks;
       const fUse = lod === 2 ? Math.min(forks, 2) : forks;
       for (let f = 0; f < fUse; f++) {
         const roll = rnd() * Math.PI * 2, tilt = p.spread * (0.6 + rnd() * 0.8);
         a.crossVectors(dir, up).normalize(); b.crossVectors(dir, a).normalize();
         const nd = dir.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(a, Math.sin(tilt) * Math.cos(roll)).addScaledVector(b, Math.sin(tilt) * Math.sin(roll)).normalize();
-        grow(c, nd, p.height * (1 - tw.top) * (tw.reach ?? 1) * (0.8 + rnd() * 0.4), p.radius * 0.5, Math.max(0, maxDepth - 1), p.height);
+        const childR = p.radius * 0.5;
+        const joint = c.clone().addScaledVector(nd, -childR * rBoost * 0.75).addScaledVector(dir, -topR * 0.25);
+        grow(joint, nd, p.height * (1 - tw.top) * (tw.reach ?? 1) * (0.8 + rnd() * 0.4), childR, Math.max(0, maxDepth - 1), p.height);
       }
     }
   } else {
@@ -206,8 +222,9 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     return positionLocal.add(vec3(sway, float(0.0), sway.mul(0.6)));
   });
 
-  // Bark material: FrontSide (hardware backface culling halves branch rasterization) with bark scan + normal map.
-  const barkMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, side: THREE.FrontSide });
+  // Bark material: FrontSide (hardware backface culling halves branch rasterization) + FrontSide shadowSide
+  // (prevents curved underside BackSide shadow-pass light-leak bands at trunk/branch bases).
+  const barkMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, side: THREE.FrontSide, shadowSide: THREE.FrontSide });
   barkMat.colorNode = Fn(() => {
     const t = attribute('tone', 'vec2');
     const shade = float(instanceIndex).mul(0.618).fract().mul(0.3).add(0.85);
