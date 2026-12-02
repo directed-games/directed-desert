@@ -41,6 +41,10 @@
     "./flora": {
       "types": "./types/flora.d.ts",
       "import": "./three/dune-flora.js"
+    },
+    "./wind": {
+      "types": "./types/wind.d.ts",
+      "import": "./three/dune-wind.js"
     }
   },
   "files": [

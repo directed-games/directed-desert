@@ -110,6 +110,8 @@ export interface DuneTerrain {
   setWalker(x: number, y: number, z: number, r?: number): void;
   /** Shows or hides the trail without forgetting it. */
   setTrail(on: boolean): void;
+  /** Seconds after which a print starts to fade, and is gone (as the trailLife option). Wind fills prints in: shorten it as the wind rises. */
+  setTrailLife(start: number, end: number): void;
   /** Sand thickness over the floor at a point, metres, capped at 1 (0 on bare floor). */
   sandDepthAt(x: number, z: number): number;
   /** Depth of the old-footprint pits, live (0 removes them). */

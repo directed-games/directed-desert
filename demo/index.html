@@ -128,6 +128,9 @@
   <label class="slider"><span>Glints by night<span class="q" tabindex="0" data-tip="The same sparkle under the moon. The strength moves from the daytime value to this one as night falls, and back at dawn.">?</span></span><input id="glintsNight" type="range" min="0" max="3" step="0.05" value="1.5" /><output id="glintNightOut">150%</output></label>
   <div class="row"><button type="button" class="quiet" id="prints" data-tip="The trail of prints pressed into the sand behind the walker (they fade after a minute or two) and the old, weathered tracks farther off.">Footprints: ON</button></div>
 
+  <h3>Wind</h3>
+  <label class="slider"><span>Wind<span class="q" tabindex="0" data-tip="How hard the wind blows. Sand streams off the dune crests as a thin, drifting veil that glows when the sun is behind it: at a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does, the small dunes too; a gale lays a haze of sand over the lee slopes. From a strong wind up the sand also streams along the ground in pale winding streamers, clearest at a low angle and gone in the shelter behind each crest. Each step of the walker kicks up a faint puff of dust that drifts off downwind. Grass, shrubs and trees sway more with it, and footprints fill in sooner: the walker&#39;s trail lasts a minute or two at a breeze, ten to twenty seconds in a gale. All the way left is a still day.">?</span></span><input id="wind" type="range" min="0" max="1.5" step="0.05" value="0.6" /><output id="windOut">breeze</output></label>
+
   <h3>Lighting</h3>
   <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
   <div class="row"><button type="button" class="quiet" id="volumetrics" data-tip="The haze in the air and the shafts of light round a low sun. They give sunrise and sunset their glow, and cost the most frame time when looking toward a low sun.">Fog + god rays: ON</button></div>
@@ -143,13 +146,14 @@ import * as THREE from 'three/webgpu';
 import { bakeDunes, PRESETS } from '../src/dunes.js';
 import { createDuneTerrain } from '../three/dunes-three.js';
 import { createDuneGrass } from '../three/dune-plants.js';
+import { createDuneWind } from '../three/dune-wind.js';
 import { createDuneRocks } from '../three/dune-rocks.js';
 import { createDuneBushes, createDuneTrees } from '../three/dune-flora.js';
 import { createFootprints } from '../three/dune-tracks.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
-//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..1.5 (0 calm, 0.6 a fresh breeze, 1 strong wind, 1.5 a gale), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -292,6 +296,7 @@ const rebuildLighting = () => {
   lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
   if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
   lighting.setDayMinutes?.(dayMinutes);
+  applyWind();
   lighting.update(0, target);
   terrain?.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);
   grass?.setSun(lighting.sunDirection);
@@ -364,7 +369,7 @@ let autoWalk = false, terrain = null, grass = null, prints = null, lastBakeMs = 
 const wantGrass = params.get('grass') !== '0';
 // Rocks on the bare floor (rocks=0 turns them off). Their surface is an optional CC0 scan from `npm run assets`.
 const wantRocks = params.get('rocks') !== '0';
-let rocks = null, bushes = null, trees = null;
+let rocks = null, bushes = null, trees = null, wind = null;
 // Bark scan for bushes and trees (CC0, Poly Haven, from `npm run assets`): grey furrowed bark. bark=0 turns it off.
 const barkMaps = [];
 if (params.get('bark') !== '0') {
@@ -424,6 +429,11 @@ async function buildWorld() {
   if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), sandSkirts: skirtVal, farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); scene.add(trees.mesh); }
   applyObjectShadows();
   window.__DEMO_FLORA = { bushes, trees };
+  if (wind) { scene.remove(wind.mesh); wind.dispose(); }
+  wind = createDuneWind({ terrain, options: { strength: Number(windEl.value), ...JSON.parse(params.get('windopt') || '{}') } });
+  wind.mesh.traverse((m) => { if (m.material) m.material.userData.worldVelocity = 'zero'; }); // the lighting kit's word for: leave this out of the motion vectors (it is haze, not a surface)
+  scene.add(wind.mesh);
+  applyWind();
   if (prints) { scene.remove(prints.mesh); prints.dispose(); }
   prints = createFootprints({ terrain });
   scene.add(prints.mesh);
@@ -504,13 +514,38 @@ skirtEl.addEventListener('input', () => {
   trees?.setSandSkirts?.(v);
   grass?.setSandSkirts?.(v);
 });
+// One wind for everything that moves: the sand blown off the crests, and how far grass, shrubs and trees sway
+// (at the default, a fresh breeze, they sway as they did before there was a wind control). wind=0..1.5 in the URL.
+// Past a gale the lighting kit, if it can, raises a sandstorm: the slider then runs to 2.
+const windEl = $('wind'), windOut = $('windOut'), WIND0 = 0.6;
+if (lighting.canStorm) windEl.max = '2';
+if (params.has('wind')) windEl.value = params.get('wind');
+const WIND_NAMES = [[0.03, 'calm'], [0.3, 'light'], [0.75, 'breeze'], [1.2, 'strong'], [1.55, 'gale'], [9, 'storm']];
+function applyWind() {
+  const v = Number(windEl.value);
+  windOut.textContent = WIND_NAMES.find(([top]) => v < top)[1];
+  wind?.setStrength(v);
+  grass?.setWind?.(v / WIND0);
+  bushes?.setWind?.(v / WIND0);
+  trees?.setWind?.(0.4 * v / WIND0);
+  // Wind fills footprints in: above the default breeze the walker's trail lasts a shorter and shorter time (a minute or
+  // two at a breeze, half that in a strong wind, ten to twenty seconds in a gale), and the old pits are smoothed away.
+  const keep = 1 / (1 + 6 * Math.max(0, v - WIND0) ** 2);
+  terrain?.setTrailLife?.(60 * keep, 120 * keep);
+  if (terrain) applyPrints();
+  lighting.setWind?.(terrain?.windDir ?? 70, v);
+  lighting.setSandstorm?.(Math.min(1, Math.max(0, (v - 1.2) / 0.8)) ** 1.3);
+}
+windEl.addEventListener('input', applyWind);
+applyWind();
 // Footprints on/off: the old pits in the sand and the fresh prints the walker leaves (prints=0 starts off).
 let printsOn = params.get('prints') !== '0';
 const printsBtn = $('prints');
 function applyPrints() {
   printsBtn.textContent = `Footprints: ${printsOn ? 'ON' : 'OFF'}`;
   printsBtn.classList.toggle('active', printsOn);
-  terrain?.setTrample(printsOn ? 0.12 : 0);
+  const blown = Math.min(1, Math.max(0, (Number(windEl.value) - 0.9) / 0.6));
+  terrain?.setTrample(printsOn ? 0.12 * (1 - blown * blown * (3 - 2 * blown)) : 0);
   terrain?.setTrail?.(printsOn);
   // The trail pressed into the sand replaces the flat print decals; those stay for trail= (the match-shots) and
   // for walktrail=0.
@@ -580,6 +615,7 @@ renderer.setAnimationLoop(() => {
     player.position.set(body.x, body.y, body.z);
     // The capsule's shade on the ground at its foot (a ball the size of its lower end).
     if (player.visible) terrain.setWalker?.(body.x, body.y + 0.34, body.z, 0.36); else terrain.setWalker?.(0, -1e4, 0);
+    if (player.visible) wind?.step(body.x, body.y, body.z);
     if (printsOn) { if (params.get('walktrail') === '0') prints?.walk(body.x, body.z); else terrain.walk?.(body.x, body.z); }
 
     // Camera behind capsule, clamped above terrain
@@ -598,11 +634,13 @@ renderer.setAnimationLoop(() => {
   bushes?.update(camera);
   trees?.update(camera);
   horizon?.update(camera);
+  wind?.update(camera);
   lighting.update(dt, target);
   if (dayMinutes > 0 && showHud && now - hourShown > 250) { hourShown = now; hourEl.value = lighting.hour; showHour(); }
   terrain.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);
   grass?.setSun(lighting.sunDirection);
   trees?.setSun?.(lighting.sunDirection);
+  wind?.setSun(lighting.sunDirection, lighting.sunColor);
   lighting.render();
 
   frames++; totalFrames++;
@@ -628,6 +666,7 @@ window.__DEMO = {
   view, // the free camera from view= (an array; tests turn the camera by changing it)
   get lighting() { return lighting; },
   get terrain() { return terrain; },
+  get wind() { return wind; },
   rebake,
   state: () => ({
     preset: presetEl.value, mode: modeEl.value, seed: Number(seedEl.value), lighting: kitName, fallback,

@@ -353,6 +353,12 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? u.stars.value : isNight ? 1 : 0; },
     /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. (The kit refreshes its sky light as it goes; calling setHour every frame instead would rebuild it every frame.) */
     setDayMinutes(m) { rig.daylight.setRate(m); },
+    /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), and its strength, 0 calm to 1 strong and over. Does nothing on a kit without rig.setWind. */
+    setWind(direction, strength) { rig.setWind?.({ direction, strength }); },
+    /** True when this kit can raise a sandstorm (rig.setSandstorm). */
+    canStorm: typeof rig.setSandstorm === 'function',
+    /** 0 clear air to 1 a full sandstorm: the air thickens and turns tan, the sky loses its blue, the sun pales and dims. Does nothing on a kit without rig.setSandstorm. */
+    setSandstorm(amount) { rig.setSandstorm?.(amount); },
     /** True while the kit's volumetric fog and god rays are on (options.volumetrics). */
     volumetrics: !!volumetrics,
     setHour(h) { rig.daylight.setHour(h); sunDirection.copy(rig.sky.sunDir); readSun(); },

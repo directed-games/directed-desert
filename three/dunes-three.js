@@ -685,7 +685,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     return vnoise(vec2(u.mul(4.0), v.mul(0.22)).add(6.6)).add(vnoise(vec2(u.mul(13.0), v.mul(0.5)).add(1.2)).mul(0.5));
   });
 
-  const uNow = uniform(0), uOdo = uniform(0), uTrailOn = uniform(1), uWalker = uniform(new THREE.Vector4(0, -1e4, 0, 0.35)), t0 = performance.now() / 1000;
+  const uNow = uniform(0), uOdo = uniform(0), uTrailOn = uniform(1), uLife = uniform(new THREE.Vector2(...opts.trailLife)), uWalker = uniform(new THREE.Vector4(0, -1e4, 0, 0.35)), t0 = performance.now() / 1000;
   // The shade a walker's body throws on the ground at its feet, in closed form: the share of the sky over a point
   // that a ball takes up (setWalker; after the ball in the same day 19). The lighting kit's contact shadows do
   // nothing on this terrain, and flat blob decals float or sink on a slope; this follows any ground.
@@ -762,7 +762,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
       };
       // Not yet reached by the walker (a cell knows its pass a little beyond where the walker has got to), too
       // old, too far from the eye, or not on sand: nothing.
-      const there = float(1.0).sub(smoothstep(opts.trailLife[0], opts.trailLife[1], uNow.sub(best.z))).mul(step(best.y, uOdo)).mul(float(1.0).sub(smoothstep(11.0, 16.0, far))).mul(sand);
+      const there = float(1.0).sub(smoothstep(uLife.x, uLife.y, uNow.sub(best.z))).mul(step(best.y, uOdo)).mul(float(1.0).sub(smoothstep(11.0, 16.0, far))).mul(sand);
       // The slope: how the height changes across and along the trail, turned to world x and z by the heading.
       // (No screen derivatives: they may not be taken inside a branch.)
       const e = 0.015, h0 = H(best.x, best.y), da = H(best.x.add(e), best.y).x.sub(h0.x), db = H(best.x, best.y.add(e)).x.sub(h0.x);
@@ -1231,6 +1231,8 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   /** Where the walker stands (the middle of a ball of radius r at its feet), for the shade it throws on the ground. Park it far below to remove it. */
   function setWalker(x, y, z, r = 0.35) { uWalker.value.set(x, y, z, r); }
   function setTrail(on) { uTrailOn.value = on ? 1 : 0; }
+  /** Seconds after which a print starts to fade, and is gone (wind fills prints in: shorten it as the wind rises). */
+  function setTrailLife(a, b) { uLife.value.set(a, b); }
   function setClumps(v) { uClump.value = v; }
   function setTrample(v) { uTrample.value = v; }
   function sandDepthAt(x, z) { return sampleCpu(bareArr, curMacro, x, z); }
@@ -1400,5 +1402,5 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     };
   }
 
-  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setClumps, walk, setWalker, setTrail, setTrample, sandDepthAt, sampleHeightNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
+  return { sandMounds, applyDuneShadow, mesh, material, colors, setColors, setSun, setSparkle, setClumps, walk, setWalker, setTrail, setTrailLife, setTrample, sandDepthAt, sampleHeightNode, shadowNode, windDir: opts.windDir, update, updateField, setMorphTarget, setMorphAlpha, heightAt, normalAt, maskAt, sampleChunk, dispose };
 }

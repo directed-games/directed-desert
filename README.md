@@ -182,6 +182,24 @@ prints.walk(player.x, player.z);                 // each frame: a left or right 
 prints.trail([[0, 0], [12, -6], [30, -9]]);      // or lay a whole trail through waypoints
 ```
 
+## Wind
+
+`directed-desert/wind` blows sand off the crests and along the ground. Wherever the surface turns over a brink and falls away downwind, a thin plume streams off it: dense and low where it leaves, thinner and deeper over the slip face, with threads travelling through it, gusts crossing the field, and a glow when the sun is behind it.
+
+```js
+import { createDuneWind } from 'directed-desert/wind';
+
+const wind = createDuneWind({ terrain, options: { strength: 0.6 } });   // 0 calm, 0.5 a fresh breeze, 1 strong wind, 1.5 a gale
+scene.add(wind.mesh);
+// each frame:
+wind.update(camera);
+wind.setSun(lighting.sunDirection, lighting.sunColor);
+```
+
+At a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does. The wind blows the way the terrain's `windDir` points (`direction` overrides it). Brinks are found on the CPU from `terrain.heightAt`, per cached tile, so the same place always has the same plume; each plume is a small volume whose pixels work out how much sand their line of sight crosses, so it reads from above, from below and along the crest. `setStrength(v)` changes it live; call `refresh()` after `updateField` or a morph. It costs about 0.25 ms of GPU time for some 3000 plumes.
+
+In a strong wind the sand also streams along the ground: a pale layer a hand's breadth deep, gathered into long winding streamers that run downwind, come and go with the gusts and stop in the lee of every crest. It is faint underfoot and a flowing haze at a grazing view. This part is drawn on the terrain itself: the add-on wraps the terrain material's colour node and `dispose()` puts the old one back (`ground: 0` in the options leaves the material alone; `setGround(v)` scales it). Footprints fill in sooner in a wind if you shorten their life with it: `terrain.setTrailLife(start, end)`, as the demo does. Call `wind.step(x, y, z)` with the walker's feet every frame and each stride kicks up a faint puff of dust that drifts off downwind.
+
 ## Colour
 
 Dune colours are live uniforms. Recolour at any time with no shader rebuild:
@@ -233,7 +251,7 @@ npm run blind -- --refs <dir>   # Build a photo-or-render quiz from those render
 ```
 
 Demo pages (via `npm run serve`):
-- `/demo/index.html` — walkable 3D WebGPU desert with a control window (top right, F2 hides it; every control has a (?) note saying what it changes): preset, mode (physics or fast), seed and sand colour with in-place re-bake; time of day, with a day that runs by itself and can be stopped; amounts of rocks, bushes, trees and grass; sand skirts, clumps and glints by day and by night; shadow quality, fog and god rays. URL parameters make a view reproducible: `preset`, `mode`, `seed`, `lighting=directed|basic`, `look`, `hour`, `day=<minutes for a full day, 0 for stopped>` (the day starts stopped when `hour`, `view` or `hud=0` is given, and at 12 minutes otherwise), `glints=` and `glintsnight=` (0 to 3), `clumps=`, `skirts=`, `shadows=`, `volumetrics=0`, `walktrail=0`, `color=<hex>`, `hud=0`, `grass=0`, `horizon=0`, `trail=x,z,x,z,...`, `cam=x,z,yaw,pitch,dist` (orbit, radians), `view=x,y,z,yaw,pitch,fov` (free camera, y above terrain, degrees), `kit=<json>` (extra lighting-kit options). `B` toggles the directed kit on and off.
+- `/demo/index.html` — walkable 3D WebGPU desert with a control window (top right, F2 hides it; every control has a (?) note saying what it changes): preset, mode (physics or fast), seed and sand colour with in-place re-bake; time of day, with a day that runs by itself and can be stopped; amounts of rocks, bushes, trees and grass; sand skirts, clumps and glints by day and by night; wind; shadow quality, fog and god rays. URL parameters make a view reproducible: `preset`, `mode`, `seed`, `lighting=directed|basic`, `look`, `hour`, `day=<minutes for a full day, 0 for stopped>` (the day starts stopped when `hour`, `view` or `hud=0` is given, and at 12 minutes otherwise), `glints=` and `glintsnight=` (0 to 3), `wind=` (0 calm, 0.6 the default breeze, 1 strong wind, 1.5 a gale), `clumps=`, `skirts=`, `shadows=`, `volumetrics=0`, `walktrail=0`, `color=<hex>`, `hud=0`, `grass=0`, `horizon=0`, `trail=x,z,x,z,...`, `cam=x,z,yaw,pitch,dist` (orbit, radians), `view=x,y,z,yaw,pitch,fov` (free camera, y above terrain, degrees), `kit=<json>` (extra lighting-kit options). `B` toggles the directed kit on and off.
 - `/demo/gallery.html` — 5-panel preset & mask gallery (`transverse`, `barchan`, `linear`, `star`, flat/stabilised masks)
 - `/demo/heightmap.html` — plain 2D heightmap / mask inspector for fast mode
 - `/test/index.html` — interactive WebGPU acceptance test runner

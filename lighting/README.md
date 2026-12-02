@@ -25,6 +25,9 @@ export function createLighting({ renderer, scene, camera, options }) -> {
   setHour(h),            // moves the sun
   setDayMinutes(m),      // optional: runs the day by itself, m minutes of real time for 24 hours; 0 stops it
   dark,                  // optional number (getter), 0 by day to 1 at night; the terrain's glints follow it (setSun's third argument)
+  setWind(dir, strength),// optional: one wind for the kit's own dust and haze; degrees as the terrain's windDir, 0 calm to 1 strong and over
+  canStorm,              // optional boolean: true when setSandstorm does something
+  setSandstorm(amount),  // optional: 0 clear air to 1 a full sandstorm (thick tan air, a pale dim sun)
   update(dt, target),    // once per frame after the camera moved; target = point the sun shadow centres on
   render(),              // draws the frame, in place of renderer.render(scene, camera)
   dispose(),             // removes everything the kit added and restores what it changed
