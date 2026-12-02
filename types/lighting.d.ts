@@ -20,6 +20,8 @@ export interface Lighting {
   sunColor?: THREE.Color;
   /** Optional: true while the moon is the light (directed kit). */
   night?: boolean;
+  /** Optional: true while volumetric fog and god rays are on (directed kit; option `volumetrics`, default true). */
+  volumetrics?: boolean;
   readonly hour: number;
   setHour(hour: number): void;
   /** Call once per frame after the camera moved; target is the point the sun shadow centres on. */

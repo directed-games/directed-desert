@@ -99,14 +99,18 @@ export function resolveShadowQuality(q) {
 // Kit graphics settings this plugin changes from the kit's 'high' preset.
 // aa: the kit's default temporal AA (TRAA) makes the dune skyline flicker even with the camera still. 4x MSAA is
 // steady and anti-aliases crest and skyline edges cleanly.
-// Default shadow quality is 'super' (4x4096 cascades to 300 m + full-resolution contact shadows) for full visual
-// fidelity, while idle volumetric fog and radial godrays stay off. Callers can pass options.shadowQuality.
+// Default shadow quality is 'super' (4x4096 cascades to 300 m) for full visual fidelity. Callers can pass
+// options.shadowQuality.
 export const SETTINGS = {
   aa: '4-msaa',
   ...SHADOW_PRESETS.super.settings,
-  volumetricFog: 'off',
-  godrays: 'off',
 };
+
+// Volumetric fog and god rays stay at the kit's own defaults (on). They are what gives a low sun its warm, pale
+// glow across the pan and the lower sky, and the owner asked for that feel to stay (2026-12-02); they were
+// switched off for speed for a few hours and the look into the sun changed measurably (mean channel difference
+// from the previous build 4.3 of 255 against a noise floor of 1.2). options.volumetrics: false turns both off.
+export const NO_VOLUMETRICS = { volumetricFog: 'off', godrays: 'off' };
 
 // Night. The kit already runs a full day and night (moon as the light after sunset, a star field, a faint
 // galactic band); these settings turn that into a desert night. Far from any town the sky holds thousands of
@@ -143,11 +147,11 @@ export async function createRenderer({ trackTimestamp = false, ...options } = {}
 }
 
 export function createLighting({ renderer, scene, camera, options = {} }) {
-  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, ...kitOptions } = options;
+  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, volumetrics = true, ...kitOptions } = options;
   const shadowQuality = resolveShadowQuality(shadowOpt);
   const shadowPreset = SHADOW_PRESETS[shadowQuality];
   const night = { ...NIGHT, ...nightOpt };
-  const settings = { ...SETTINGS, ...shadowPreset.settings, ...options.settings };
+  const settings = { ...SETTINGS, ...shadowPreset.settings, ...(volumetrics ? {} : NO_VOLUMETRICS), ...options.settings };
   delete kitOptions.settings;
   // The kit paints a large phased moon (2.6 units across) into the daytime sky and has no option for it.
   // Its sky shader breaks with no moon, a zero-size one (black sky) or one below about 0.1 (shader error),
@@ -345,6 +349,8 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     get hour() { return rig.daylight.hour; },
     /** True while the moon is the light. */
     get night() { return isNight; },
+    /** True while the kit's volumetric fog and god rays are on (options.volumetrics). */
+    volumetrics: !!volumetrics,
     setHour(h) { rig.daylight.setHour(h); sunDirection.copy(rig.sky.sunDir); readSun(); },
     update(dt, target) {
       rig.update(dt, target ? { target } : undefined); sunDirection.copy(rig.sky.sunDir); readSun(); placeGlare();

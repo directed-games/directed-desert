@@ -93,6 +93,7 @@
   </div>
   <div class="row">
     <button id="prints">Footprints: ON</button>
+    <button id="volumetrics">Fog + god rays: ON</button>
   </div>
   <div id="stats">Initializing WebGPU...</div>
   <div id="help">WASD move · Shift sprint · Drag to orbit · Wheel zoom<span id="helpKit"></span></div>
@@ -108,7 +109,7 @@ import { createFootprints } from '../three/dune-tracks.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
-//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, volumetrics=0 (kit fog and god rays off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -163,7 +164,9 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(view ? view[5] || 65 : 65, innerWidth / innerHeight, 0.2, 14000);
 
 // kit=<json> passes extra kit-specific options through (for tuning a lighting kit from the URL).
-const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], ...JSON.parse(params.get('kit') || '{}') };
+// Volumetric fog and god rays (the warm glow of a low sun): on unless volumetrics=0.
+let volumetricsOn = params.get('volumetrics') !== '0';
+const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, ...JSON.parse(params.get('kit') || '{}') };
 if (params.has('hour')) lightOpts.hour = Number(params.get('hour'));
 if (params.get('look')) lightOpts.look = params.get('look');
 let lighting;
@@ -202,23 +205,33 @@ const applyObjectShadows = () => {
 shadowEl.addEventListener('input', () => {
   shadowOut.textContent = SHADOW_LABELS[Number(shadowEl.value)] || 'Super';
 });
+// The kit fixes its graphics settings when a rig is made, so a change of shadow quality, or of fog and god rays,
+// builds a new rig at the same hour.
+const rebuildLighting = () => {
+  if (kitName !== 'directed') return;
+  const curHour = lighting.hour;
+  const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
+  lighting.dispose();
+  const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, hour: curHour };
+  lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
+  if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
+  lighting.update(0, target);
+  terrain?.setSun(lighting.sunDirection, lighting.sunColor);
+  grass?.setSun(lighting.sunDirection);
+  trees?.setSun?.(lighting.sunDirection);
+};
 shadowEl.addEventListener('change', () => {
   shadowIdx = Number(shadowEl.value);
   shadowOut.textContent = SHADOW_LABELS[shadowIdx];
-  const curHour = lighting.hour;
-  const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
-  if (kitName === 'directed') {
-    lighting.dispose();
-    const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], hour: curHour };
-    lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
-    if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
-    lighting.update(0, target);
-    terrain?.setSun(lighting.sunDirection, lighting.sunColor);
-    grass?.setSun(lighting.sunDirection);
-    trees?.setSun?.(lighting.sunDirection);
-  }
+  rebuildLighting();
   applyObjectShadows();
 });
+// Fog + god rays on/off. Only the directed kit has them; under the basic kit the button is hidden.
+const volBtn = $('volumetrics');
+const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.style.display = kitName === 'directed' ? '' : 'none'; };
+volumetricsOn = lighting.volumetrics ?? volumetricsOn; // a kit=<json> override wins at start
+showVolumetrics();
+volBtn.addEventListener('click', () => { volumetricsOn = !volumetricsOn; showVolumetrics(); rebuildLighting(); applyObjectShadows(); });
 
 // Capsule walker (radius 0.32 m, height 1.8 m)
 const player = new THREE.Group();

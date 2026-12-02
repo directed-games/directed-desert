@@ -89,3 +89,5 @@ flags alone (only the three nearest clipmap rings cast).
 ## Night and heat haze (directed kit)
 
 `lighting/directed.js` lights the night with the kit's moon: cool moonlight, a dense star field (the kit's own, with more and larger stars), a galactic band and a moon disc. Tune it with `options.night` (see `NIGHT` in the file). By day it adds heat shimmer and a mirage strip near the horizon; `options.heatHaze` scales it (0 turns it off). The kit object also reports `night` (true while the moon is the light). The `basic` kit has neither.
+
+`options.volumetrics` (directed kit, default `true`) keeps the kit's volumetric fog and god rays, which give a low sun its warm glow; `false` turns both off for a cleaner, cheaper frame. The kit object reports the state as `volumetrics`. Changing it needs a new rig (dispose and create again), like `shadowQuality`.
