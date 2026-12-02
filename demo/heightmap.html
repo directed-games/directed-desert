@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>directed-desert — Heightmap Viewer (M2 Fast Mode)</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 20px; background: #121212; color: #eee; display: flex; gap: 24px; flex-wrap: wrap; }
+  canvas { border: 1px solid #333; background: #000; image-rendering: pixelated; }
+  .panel { min-width: 280px; max-width: 340px; font-size: 13px; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  input, select, button { background: #1e1e1e; color: #eee; border: 1px solid #444; padding: 4px 8px; border-radius: 4px; }
+  button { cursor: pointer; background: #2c4a6e; border-color: #4672a8; padding: 8px; font-weight: 600; }
+  pre { background: #1a1a1a; padding: 10px; border-radius: 4px; font-size: 12px; line-height: 1.5; margin: 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="cv" width="512" height="512"></canvas>
+<div class="panel">
+  <h2 style="margin:0;font-size:18px">Fast-Mode Dune Viewer</h2>
+  <label>View
+    <select id="view">
+      <option value="shade">Hillshade (sand)</option>
+      <option value="height">Raw height</option>
+      <option value="masks">Slip (red) &amp; Ripples (green)</option>
+    </select>
+  </label>
+  <label>Grid N <select id="N"><option>256</option><option selected>512</option><option>1024</option></select></label>
+  <label>Seed <input id="seed" type="number" value="3" style="width:80px" /></label>
+  <label>Wavelength (m) <input id="wl" type="number" value="40" min="10" max="200" style="width:80px" /></label>
+  <label>Amplitude <input id="amp" type="number" value="0.12" step="0.01" min="0.02" max="0.25" style="width:80px" /></label>
+  <label>Wind dir (°) <input id="dir" type="number" value="70" min="0" max="359" style="width:80px" /></label>
+  <label>Skew <input id="skew" type="number" value="0.8" step="0.05" min="0" max="1.2" style="width:80px" /></label>
+  <button id="go">Bake</button>
+  <pre id="stats">Click Bake...</pre>
+</div>
+<script type="module">
+import { bakeDunes, analyzeSpectrum } from '../src/dunes.js';
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const statsEl = document.getElementById('stats');
+let lastField = null;
+
+function render(field) {
+  const { N, height, masks } = field;
+  cv.width = N; cv.height = N;
+  const img = ctx.createImageData(N, N);
+  const d = img.data;
+  const mode = document.getElementById('view').value;
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < height.length; i++) {
+    if (height[i] < mn) mn = height[i];
+    if (height[i] > mx) mx = height[i];
+  }
+  const span = Math.max(mx - mn, 1e-5);
+  // Low afternoon sun perpendicular-ish to crests
+  const lx = 0.65, ly = 0.45, lz = 0.61;
+  for (let i = 0; i < N * N; i++) {
+    const o = i * 4;
+    if (mode === 'height') {
+      const v = Math.round(((height[i] - mn) / span) * 255);
+      d[o] = v; d[o + 1] = v; d[o + 2] = v; d[o + 3] = 255;
+    } else if (mode === 'masks') {
+      d[o] = masks[o + 2];
+      d[o + 1] = masks[o + 3];
+      d[o + 2] = 40;
+      d[o + 3] = 255;
+    } else {
+      const nx = masks[o] / 127.5 - 1;
+      const nz = masks[o + 1] / 127.5 - 1;
+      const ny = Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz));
+      const nl = Math.max(0.12, nx * lx + ny * ly + nz * lz);
+      const slip = masks[o + 2] / 255;
+      const k = nl * (1 - 0.14 * slip);
+      d[o] = Math.min(255, Math.round(228 * k));
+      d[o + 1] = Math.min(255, Math.round(192 * k));
+      d[o + 2] = Math.min(255, Math.round(145 * k));
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+async function bake() {
+  statsEl.textContent = 'Baking...';
+  const N = Number(document.getElementById('N').value);
+  const seed = Number(document.getElementById('seed').value);
+  const wavelength = Number(document.getElementById('wl').value);
+  const amplitude = Number(document.getElementById('amp').value);
+  const dir = Number(document.getElementById('dir').value);
+  const skew = Number(document.getElementById('skew').value);
+  const field = await bakeDunes({ N, cellSize: 1, seed, wavelength, amplitude, skew, winds: [{ dir, weight: 1 }], mode: 'fast' });
+  lastField = field;
+  render(field);
+  const sp = analyzeSpectrum(field.height, N, 1);
+  let slip = 0;
+  for (let i = 2; i < field.masks.length; i += 4) if (field.masks[i] > 127) slip++;
+  statsEl.textContent =
+    `Mode: fast (${N}²)\n` +
+    `Bake: ${field.stats.bakeMs.toFixed(1)} ms (${field.stats.avalIters} aval iters)\n` +
+    `Measured λ: ${sp.wavelength.toFixed(1)} m\n` +
+    `Crest θ: ${sp.orientationDeg.toFixed(1)}° (target ${field.stats.crestAngleDeg}°)\n` +
+    `Slip faces: ${(100 * slip / (N * N)).toFixed(1)}%`;
+}
+
+document.getElementById('go').addEventListener('click', bake);
+document.getElementById('view').addEventListener('change', () => lastField && render(lastField));
+bake();
+</script>
+</body>
+</html>

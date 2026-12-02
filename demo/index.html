@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>directed-desert — Walkable 3D Dune Demo</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #d6b68d; font-family: system-ui, -apple-system, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  /* Loading screen: the same one as the directed-lighting demo (logo, colours, bar), shown while WebGPU starts
+     and the dunes bake, and again on every re-bake. */
+  #dl-loader {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: radial-gradient(circle at 50% 42%, #24181e 0%, #0d0a0f 70%); color: #ece6dd;
+    transition: opacity 0.35s ease, visibility 0.35s ease;
+  }
+  #dl-loader.done { opacity: 0; visibility: hidden; pointer-events: none; }
+  #dl-loader .logo { width: min(240px, 64vw); height: auto; display: block; filter: drop-shadow(0 0 28px rgba(233, 138, 92, 0.28)); }
+  #dl-loader h1 { font: 700 22px/1.15 system-ui, -apple-system, sans-serif; letter-spacing: 0.16em; text-transform: uppercase; color: #f6e4d2; margin: 0; }
+  #dl-loader .sub { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #b99984; }
+  #dl-loader .bar { width: min(260px, 70vw); height: 3px; border-radius: 99px; overflow: hidden; background: rgba(243, 220, 200, 0.14); }
+  #dl-loader .fill { width: 18%; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #e98a5c, #ffd39b); transition: width 0.25s ease; }
+  #dl-loader .step { font-size: 12px; color: #d8beaa; min-height: 18px; }
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 10;
+    background: rgba(16, 14, 12, 0.78); color: #eee; padding: 12px 14px;
+    border-radius: 8px; border: 1px solid rgba(255,255,255,0.12);
+    font-size: 12.5px; min-width: 255px; backdrop-filter: blur(6px);
+  }
+  #hud h1 { font-size: 14px; margin: 0 0 8px; letter-spacing: 0.02em; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; }
+  select, button, input[type=number] { background: #222; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 7px; font-size: 12px; }
+  select, button { cursor: pointer; }
+  input[type=number] { width: 72px; }
+  input[type=range] { width: 130px; }
+  input[type=color] { width: 44px; height: 22px; padding: 0; border: 1px solid #444; background: #222; }
+  button:hover { background: #2f3b4a; }
+  #stats { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #ddd; margin-top: 8px; line-height: 1.5; white-space: pre; }
+  #help { color: #aaa; font-size: 11px; margin-top: 8px; border-top: 1px solid #333; padding-top: 6px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "../node_modules/three/build/three.module.js",
+    "three/webgpu": "../node_modules/three/build/three.webgpu.js",
+    "three/tsl": "../node_modules/three/build/three.tsl.js",
+    "three/addons/": "../node_modules/three/examples/jsm/",
+    "directed-lighting": "../node_modules/directed-lighting/src/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="dl-loader">
+  <img class="logo" src="./directed-games-logo.png" alt="Directed Games" width="2172" height="724" onerror="this.remove()" />
+  <h1>Directed Desert</h1>
+  <div class="sub">WebGPU · Dune physics · Clipmap terrain</div>
+  <div class="bar"><div class="fill" id="dl-loader-fill"></div></div>
+  <div class="step" id="dl-loader-step">Initializing WebGPU…</div>
+</div>
+<script>if (new URLSearchParams(location.search).get('hud') === '0') document.getElementById('dl-loader').remove(); // capture tools want a bare frame</script>
+<div id="hud">
+  <h1>directed-desert · WebGPU Walkable Demo</h1>
+  <div class="row">
+    <span>Preset</span>
+    <select id="preset">
+      <option value="erg" selected>Erg (big dunes + small)</option>
+      <option value="transverse">Transverse</option>
+      <option value="barchan">Barchan</option>
+      <option value="linear">Linear (seif)</option>
+      <option value="star">Star</option>
+    </select>
+  </div>
+  <div class="row">
+    <span>Mode</span>
+    <select id="mode">
+      <option value="physics" selected>Physics</option>
+      <option value="fast">Fast</option>
+    </select>
+  </div>
+  <div class="row"><span>Seed</span><input id="seed" type="number" min="1" step="1" value="3" /></div>
+  <div class="row"><span>Sand colour</span><input id="color" type="color" /></div>
+  <div class="row"><span>Time <span id="hourOut"></span></span><input id="hour" type="range" min="0" max="24" step="0.1" /></div>
+  <div class="row"><span>Rocks</span><input id="rockAmt" type="range" min="0" max="5" step="0.05" value="0.3" /></div>
+  <div class="row"><span>Bushes</span><input id="bushAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
+  <div class="row"><span>Trees</span><input id="treeAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
+  <div class="row"><span>Grass</span><input id="plantAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
+  <div class="row">
+    <button id="rebake">Re-bake</button>
+    <button id="autowalk">Auto-walk: OFF</button>
+  </div>
+  <div class="row">
+    <button id="prints">Footprints: ON</button>
+  </div>
+  <div id="stats">Initializing WebGPU...</div>
+  <div id="help">WASD move · Shift sprint · Drag to orbit · Wheel zoom<span id="helpKit"></span></div>
+</div>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { bakeDunes, PRESETS } from '../src/dunes.js';
+import { createDuneTerrain } from '../three/dunes-three.js';
+import { createDuneGrass } from '../three/dune-plants.js';
+import { createDuneRocks } from '../three/dune-rocks.js';
+import { createDuneBushes, createDuneTrees } from '../three/dune-flora.js';
+import { createFootprints } from '../three/dune-tracks.js';
+import { createDuneHorizon } from '../three/dune-horizon.js';
+
+// URL parameters (all optional) make a view reproducible:
+//   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
+//   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
+const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const presetEl = $('preset'), modeEl = $('mode'), seedEl = $('seed'), colorEl = $('color'), hourEl = $('hour');
+const statsEl = $('stats'), autoBtn = $('autowalk');
+const nums = (key) => (params.get(key) ?? '').split(',').map(Number);
+if (params.get('preset')) presetEl.value = params.get('preset');
+if (params.get('mode')) modeEl.value = params.get('mode');
+if (params.get('seed')) seedEl.value = params.get('seed');
+const showHud = params.get('hud') !== '0';
+// Loading screen: loading('step', percent) shows it, loading() hides it.
+const loaderEl = document.getElementById('dl-loader');
+const loading = (step, pct) => {
+  if (!loaderEl) return;
+  loaderEl.classList.toggle('done', !step);
+  if (step) { document.getElementById('dl-loader-step').textContent = step; document.getElementById('dl-loader-fill').style.width = pct + '%'; }
+  else document.getElementById('dl-loader-fill').style.width = '100%';
+};
+if (!showHud) $('hud').style.display = 'none';
+const view = params.has('view') ? nums('view') : null;
+
+// Lighting kit: one module behind the contract in lighting/README.md. Falls back to "basic".
+const wanted = params.get('lighting') || 'directed';
+let kit, kitName = wanted, fallback = false, fallbackWhy = '';
+try {
+  kit = await import(`../lighting/${wanted}.js`);
+} catch (e) {
+  fallbackWhy = e.message;
+}
+if (!kit) { kit = await import('../lighting/basic.js'); kitName = 'basic'; fallback = wanted !== 'basic'; }
+
+const renderer = await kit.createRenderer({ trackTimestamp: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(view ? view[5] || 65 : 65, innerWidth / innerHeight, 0.2, 14000);
+
+// kit=<json> passes extra kit-specific options through (for tuning a lighting kit from the URL).
+const lightOpts = { ...JSON.parse(params.get('kit') || '{}') };
+if (params.has('hour')) lightOpts.hour = Number(params.get('hour'));
+if (params.get('look')) lightOpts.look = params.get('look');
+let lighting;
+try {
+  lighting = kit.createLighting({ renderer, scene, camera, options: lightOpts });
+} catch (e) {
+  if (kitName === 'basic') throw e;
+  console.warn(`Lighting kit "${kitName}" failed, using basic:`, e);
+  fallbackWhy = e.message; fallback = true; kitName = 'basic';
+  kit = await import('../lighting/basic.js');
+  lighting = kit.createLighting({ renderer, scene, camera, options: lightOpts });
+}
+if (fallback) console.warn(`Lighting kit "${wanted}" unavailable (${fallbackWhy}); using basic.`);
+hourEl.value = lighting.hour;
+const showHour = () => { const h = lighting.hour; $('hourOut').textContent = `${Math.floor(h)}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`; };
+showHour();
+hourEl.addEventListener('input', () => { lighting.setHour(Number(hourEl.value)); showHour(); });
+if (lighting.rig) $('helpKit').textContent = ' · B lighting kit on/off';
+
+// Capsule walker (radius 0.32 m, height 1.8 m)
+const player = new THREE.Group();
+const cap = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.16, 8, 16), new THREE.MeshStandardNodeMaterial({ color: 0x2a668a, roughness: 0.45, metalness: 0.1 }));
+cap.position.y = 0.9;
+cap.castShadow = true;
+player.add(cap);
+player.visible = showHud && !view;
+scene.add(player);
+
+// Optional photo detail for the sand: CC0 scans fetched by `npm run assets` into demo/assets/ (not part of the
+// library). They are off by default (they made the sand read as a noisy flat texture); tex=1 turns them on.
+const detailMaps = [];
+if (params.get('tex') === '1') {
+  const load = (file, srgb) => new Promise((res) => new THREE.TextureLoader().load('./assets/' + file, (t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; res(t);
+  }, undefined, () => res(null)));
+  const [aA, aN, dA, dN] = await Promise.all([load('aerial_sand_Diffuse.jpg', true), load('aerial_sand_nor_gl.jpg', false), load('dense_sand_Diffuse.jpg', true), load('dense_sand_nor_gl.jpg', false)]);
+  if (dA && dN) detailMaps.push({ albedo: dA, normal: dN, size: 1.8, strength: 0.75, normalStrength: 0.5 });
+  if (aA && aN) detailMaps.push({ albedo: aA, normal: aN, size: 15, strength: 0.35, normalStrength: 0.45, patchy: true });
+}
+
+// Scanned materials for the bare floor between the dunes (CC0, Poly Haven, fetched by `npm run assets`):
+// cracked clay as the base, with patches of smooth hardpan and of stony ground. floor=0 turns them off and
+// falls back to the procedural clay.
+const floorMaps = [];
+if (params.get('floor') !== '0') {
+  const load = (file, srgb) => new Promise((res) => new THREE.TextureLoader().load('./assets/' + file, (t) => {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; res(t);
+  }, undefined, () => res(null)));
+  const [mA, mN, mH, sA, sN, rA, rN] = await Promise.all([
+    load('mud_cracked_dry_03_Diffuse.jpg', true), load('mud_cracked_dry_03_nor_gl.jpg', false), load('mud_cracked_dry_03_Displacement.jpg', false),
+    load('sandstone_cracks_Diffuse.jpg', true), load('sandstone_cracks_nor_gl.jpg', false),
+    load('dry_ground_rocks_Diffuse.jpg', true), load('dry_ground_rocks_nor_gl.jpg', false)]);
+  if (mA && mN) {
+    floorMaps.push({ albedo: mA, normal: mN, height: mH, size: 1.5, depth: 0.08, top: 0.8 });
+    if (sA && sN) floorMaps.push({ albedo: sA, normal: sN, size: 2, cover: 0.3 });
+    if (rA && rN) floorMaps.push({ albedo: rA, normal: rN, size: 4, cover: 0.28 });
+  }
+}
+
+const ERG = {
+  macro: { preset: 'transverse', N: 1024, cellSize: 4, wavelength: 480, sandDepth: 25, supplyNoise: [3, 0.3, 1.5], smooth: 3 },
+  detail: { preset: 'transverse', N: 512, cellSize: 1, wavelength: 40, smooth: 2 },
+  detailGain: 1.5,
+};
+
+const cam0 = params.has('cam') ? nums('cam') : null;
+const body = { x: cam0 ? cam0[0] : 1180, y: 0, z: cam0 ? cam0[1] : 1320 }; // default start: on a dune flank in the erg scene
+let camYaw = cam0?.[2] ?? 0.55, camPitch = cam0?.[3] ?? 0.24, camDist = cam0?.[4] ?? 6.5;
+const target = new THREE.Vector3();
+let autoWalk = false, terrain = null, grass = null, prints = null, lastBakeMs = 0;
+const wantGrass = params.get('grass') !== '0';
+// Rocks on the bare floor (rocks=0 turns them off). Their surface is an optional CC0 scan from `npm run assets`.
+const wantRocks = params.get('rocks') !== '0';
+let rocks = null, bushes = null, trees = null;
+// Bark scans for bushes and trees (CC0, Poly Haven, from `npm run assets`): 0 grey furrowed, 1 dark. bark=0 turns them off.
+const barkMaps = [];
+if (params.get('bark') !== '0') {
+  const load = (file, srgb) => new Promise((res) => new THREE.TextureLoader().load('./assets/' + file, (t) => { t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; res(t); }, undefined, () => res(null)));
+  const [gA, gN, dA, dN] = await Promise.all([load('bark_willow_02_Diffuse.jpg', true), load('bark_willow_02_nor_gl.jpg', false), load('bark_willow_Diffuse.jpg', true), load('bark_willow_nor_gl.jpg', false)]);
+  if (gA && gN && dA && dN) barkMaps.push({ albedo: gA, normal: gN }, { albedo: dA, normal: dN });
+}
+const rockTex = await new Promise((res) => new THREE.TextureLoader().load('./assets/rock_boulder_cracked_Diffuse.jpg', (t) => {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; res(t);
+}, undefined, () => res(null)));
+// A hazy escarpment on the horizon (horizon=0 to leave it out).
+const horizon = params.get('horizon') !== '0' ? createDuneHorizon() : null;
+if (horizon) scene.add(horizon.mesh);
+let sandHex = params.get('color') ? parseInt(params.get('color'), 16) : null;
+
+async function buildWorld() {
+  if (showHud) statsEl.textContent = 'Baking dunes on WebGPU...';
+  loading('Baking dunes on WebGPU…', 40);
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // let the screen paint before the bake starts
+  const presetName = presetEl.value, mode = modeEl.value, seed = Number(seedEl.value) || 1;
+  const device = renderer.backend.device, fast = mode === 'fast' ? { amplitude: 0.12 } : {};
+  let field, detail = null, windDir, levels = 7, grid = 128, detailGain = 1, baseCell = 0.5;
+  if (presetName === 'erg') {
+    // A sand sea at two scales: a 4 km tile of ~480 m barchanoid ridges over patchy sand supply, with a tiling
+    // 512 m layer of ~40 m dunes riding on the windward slopes.
+    windDir = 70;
+    field = await bakeDunes({ ...ERG.macro, ...JSON.parse(params.get('macro') || '{}'), mode, seed, device, ...fast });
+    detail = await bakeDunes({ ...ERG.detail, ...JSON.parse(params.get('detail') || '{}'), mode, seed: seed + 1, device, ...fast });
+    levels = 11; grid = 512; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
+    lastBakeMs = field.stats.bakeMs + detail.stats.bakeMs;
+  } else {
+    field = await bakeDunes({ preset: presetName, N: 512, cellSize: 1, mode, seed, device, ...fast });
+    windDir = (PRESETS[presetName].winds ?? [{ dir: 0 }])[0].dir;
+    lastBakeMs = field.stats.bakeMs;
+  }
+  loading('Building terrain…', 72);
+  const next = createDuneTerrain({
+    renderer, macro: field, detail,
+    // terrain=<json> passes extra adapter options through (for tuning from the URL).
+    options: { baseCell, windDir, levels, grid, detailGain, detailErode: 2, detailMaps, floorMaps, rippleStrength: 1.0, ...JSON.parse(params.get('terrain') || '{}') },
+  });
+  if (sandHex !== null) next.setColors({ sand: sandHex });
+  scene.add(next.mesh);
+  // Swap only after the new terrain is in the scene; the player and camera stay where they are.
+  if (terrain) { scene.remove(terrain.mesh); terrain.dispose(); }
+  if (grass) { scene.remove(grass.mesh); grass.dispose(); grass = null; }
+  terrain = next;
+  if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value) } }); scene.add(grass.mesh); }
+  window.__DEMO_GRASS = grass;
+  if (rocks) { scene.remove(rocks.mesh); rocks.dispose(); rocks = null; }
+  if (wantRocks) { rocks = createDuneRocks({ terrain, options: { seed, albedo: rockTex, amount: Number(params.get('rockamt') ?? $('rockAmt').value) } }); scene.add(rocks.mesh); }
+  window.__DEMO_ROCKS = rocks;
+  for (const old of [bushes, trees]) if (old) { scene.remove(old.mesh); old.dispose(); }
+  bushes = trees = null;
+  if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value) } }); scene.add(bushes.mesh); }
+  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? 280) } }); scene.add(trees.mesh); }
+  window.__DEMO_FLORA = { bushes, trees };
+  if (prints) { scene.remove(prints.mesh); prints.dispose(); }
+  prints = createFootprints({ terrain });
+  scene.add(prints.mesh);
+  // trail=x,z,x,z,... lays a line of footprints through those waypoints (used by the match-shots).
+  if (params.has('trail')) { const t = nums('trail'), pts = []; for (let i = 0; i + 1 < t.length; i += 2) pts.push([t[i], t[i + 1]]); prints.trail(pts); }
+  applyPrints();
+  colorEl.value = '#' + terrain.colors.sand.value.getHexString();
+  body.y = terrain.heightAt(body.x, body.z) ?? 0;
+  loading('Compiling shaders…', 92);
+  window.__DEMO_READY = false;
+  readyFrames = 0;
+}
+
+// Re-bake requests made while a bake is running collapse into one follow-up bake.
+let baking = null, queued = false;
+function rebake() {
+  window.__DEMO_READY = false;
+  if (baking) { queued = true; return baking; }
+  baking = (async () => {
+    try { do { queued = false; await buildWorld(); } while (queued); } finally { baking = null; }
+  })();
+  return baking;
+}
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  // Keys typed into HUD controls are not movement (a focused <select> would also type-ahead to another option).
+  if (e.target instanceof HTMLSelectElement || (e.target instanceof HTMLInputElement && e.target.type === 'number')) return;
+  keys.add(e.code);
+  if (e.code === 'KeyB' && lighting.rig) lighting.rig.setEnabled(!lighting.rig.enabled);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+let dragging = false, lx = 0, ly = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  camYaw -= (e.clientX - lx) * 0.005;
+  camPitch = Math.max(0.05, Math.min(1.15, camPitch + (e.clientY - ly) * 0.005));
+  lx = e.clientX; ly = e.clientY;
+});
+renderer.domElement.addEventListener('wheel', (e) => { camDist = Math.max(2.5, Math.min(40, camDist + e.deltaY * 0.01)); });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+$('rebake').addEventListener('click', rebake);
+// Drop focus after a pick so WASD goes back to the walker.
+presetEl.addEventListener('change', () => { presetEl.blur(); rebake(); });
+modeEl.addEventListener('change', () => { modeEl.blur(); rebake(); });
+seedEl.addEventListener('change', rebake);
+colorEl.addEventListener('input', () => {
+  sandHex = parseInt(colorEl.value.slice(1), 16);
+  terrain?.setColors({ sand: sandHex });
+});
+// How many rocks and plants: 0 none, 1 the add-on's default, 2 dense (rockamt= and plantamt= in the URL).
+const rockAmtEl = $('rockAmt'), plantAmtEl = $('plantAmt');
+rockAmtEl.value = params.get('rockamt') ?? '0.3';
+plantAmtEl.value = params.get('plantamt') ?? '1';
+rockAmtEl.addEventListener('input', () => rocks?.setAmount(Number(rockAmtEl.value)));
+plantAmtEl.addEventListener('input', () => grass?.setAmount(Number(plantAmtEl.value)));
+for (const [id, key, get] of [['bushAmt', 'bushamt', () => bushes], ['treeAmt', 'treeamt', () => trees]]) {
+  const el = $(id);
+  if (params.has(key)) el.value = params.get(key);
+  el.addEventListener('input', () => get()?.setAmount(Number(el.value)));
+}
+// Footprints on/off: the old pits in the sand and the fresh prints the walker leaves (prints=0 starts off).
+let printsOn = params.get('prints') !== '0';
+const printsBtn = $('prints');
+function applyPrints() {
+  printsBtn.textContent = `Footprints: ${printsOn ? 'ON' : 'OFF'}`;
+  terrain?.setTrample(printsOn ? 0.12 : 0);
+  if (prints) prints.mesh.visible = printsOn;
+}
+printsBtn.addEventListener('click', () => { printsOn = !printsOn; applyPrints(); });
+autoBtn.addEventListener('click', () => {
+  autoWalk = !autoWalk;
+  autoBtn.textContent = `Auto-walk: ${autoWalk ? 'ON' : 'OFF'}`;
+});
+
+let readyFrames = 0;
+await rebake();
+
+const timer = new THREE.Timer();
+let frames = 0, fps = 60, fpsT = performance.now(), gpuMs = 0;
+
+renderer.setAnimationLoop(() => {
+  timer.update();
+  const dt = Math.min(0.05, timer.getDelta());
+  const now = performance.now();
+
+  if (view) {
+    const y = (terrain.heightAt(view[0], view[2]) ?? 0) + view[1];
+    camera.position.set(view[0], y, view[2]);
+    camera.rotation.set(view[4] * Math.PI / 180, view[3] * Math.PI / 180, 0, 'YXZ');
+    target.copy(camera.position);
+  } else {
+    let f = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+    const r = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    if (autoWalk) f = 1;
+    if (f || r) {
+      const spd = keys.has('ShiftLeft') ? 12 : 4.5;
+      const a = camYaw + Math.atan2(-r, f);
+      body.x += -Math.sin(a) * spd * dt;
+      body.z += -Math.cos(a) * spd * dt;
+    }
+    body.y = terrain.heightAt(body.x, body.z) ?? 0;
+    player.position.set(body.x, body.y, body.z);
+    if (printsOn) prints?.walk(body.x, body.z);
+
+    // Camera behind capsule, clamped above terrain
+    const cy = Math.cos(camPitch);
+    const cx = body.x + Math.sin(camYaw) * cy * camDist;
+    const cz = body.z + Math.cos(camYaw) * cy * camDist;
+    const minCamY = (terrain.heightAt(cx, cz) ?? 0) + 0.6;
+    camera.position.set(cx, Math.max(minCamY, body.y + 1.5 + Math.sin(camPitch) * camDist), cz);
+    camera.lookAt(body.x, body.y + 1.25, body.z);
+    target.set(body.x, body.y, body.z);
+  }
+
+  terrain.update(camera);
+  grass?.update(camera);
+  rocks?.update(camera);
+  bushes?.update(camera);
+  trees?.update(camera);
+  horizon?.update(camera);
+  lighting.update(dt, target);
+  terrain.setSun(lighting.sunDirection, lighting.sunColor);
+  grass?.setSun(lighting.sunDirection);
+  trees?.setSun?.(lighting.sunDirection);
+  lighting.render();
+
+  frames++;
+  if (frames % 15 === 0) renderer.resolveTimestampsAsync?.(THREE.TimestampQuery.RENDER).then((ms) => { if (Number.isFinite(ms)) gpuMs = ms; }).catch(() => {});
+  if (showHud && now - fpsT > 400) {
+    fps = (frames * 1000) / (now - fpsT);
+    frames = 0; fpsT = now;
+    const nrm = terrain.normalAt(body.x, body.z);
+    const slopeDeg = Math.acos(Math.min(1, Math.max(-1, nrm[1]))) * 180 / Math.PI;
+    const mk = terrain.maskAt(body.x, body.z);
+    statsEl.textContent =
+      `Bake: ${lastBakeMs.toFixed(1)} ms | FPS: ${fps.toFixed(0)} | GPU: ${gpuMs.toFixed(2)} ms\n` +
+      `Pos: (${body.x.toFixed(1)}, ${body.y.toFixed(2)}, ${body.z.toFixed(1)}) m\n` +
+      `Slope: ${slopeDeg.toFixed(1)}° | Slip: ${(mk.slip * 100).toFixed(0)}% | Ripple: ${(mk.ripple * 100).toFixed(0)}%\n` +
+      `Lighting: ${kitName}${fallback ? ` (fallback: "${wanted}" unavailable)` : ''} | Compute/frame: 0`;
+  }
+  if (!window.__DEMO_READY && ++readyFrames > 4) { window.__DEMO_READY = { bakeMs: lastBakeMs, pos: { ...body } }; loading(); }
+});
+
+// Handle for tools (tools/match-shots.mjs) and the console.
+window.__DEMO = {
+  get prints() { return prints; },
+  view, // the free camera from view= (an array; tests turn the camera by changing it)
+  lighting,
+  get terrain() { return terrain; },
+  rebake,
+  state: () => ({
+    preset: presetEl.value, mode: modeEl.value, seed: Number(seedEl.value), lighting: kitName, fallback,
+    terrains: scene.children.filter((c) => c.name === 'dune-clipmap').length, pos: { ...body },
+  }),
+};
+</script>
+</body>
+</html>

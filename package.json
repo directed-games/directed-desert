@@ -1,0 +1,79 @@
+{
+  "name": "directed-desert",
+  "version": "0.1.0",
+  "description": "Dependency-free WebGPU desert dune terrain generator (FFT spectral seed + continuum dune physics) with a Three.js WebGPU/TSL adapter.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/dunes.js"
+    },
+    "./analyze": "./src/analyze.js",
+    "./three": {
+      "types": "./types/three.d.ts",
+      "import": "./three/dunes-three.js"
+    },
+    "./lighting/basic": {
+      "types": "./types/lighting.d.ts",
+      "import": "./lighting/basic.js"
+    },
+    "./lighting/directed": {
+      "types": "./types/lighting.d.ts",
+      "import": "./lighting/directed.js"
+    },
+    "./plants": {
+      "types": "./types/plants.d.ts",
+      "import": "./three/dune-plants.js"
+    },
+    "./tracks": {
+      "types": "./types/tracks.d.ts",
+      "import": "./three/dune-tracks.js"
+    },
+    "./horizon": {
+      "types": "./types/horizon.d.ts",
+      "import": "./three/dune-horizon.js"
+    },
+    "./rocks": {
+      "types": "./types/rocks.d.ts",
+      "import": "./three/dune-rocks.js"
+    },
+    "./flora": {
+      "types": "./types/flora.d.ts",
+      "import": "./three/dune-flora.js"
+    }
+  },
+  "files": [
+    "src",
+    "three",
+    "lighting",
+    "types",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "size": "node tools/size.mjs",
+    "serve": "node tools/serve.mjs",
+    "test:webgpu": "node tools/run-tests.mjs",
+    "shots": "node tools/match-shots.mjs",
+    "blind": "node tools/blind-test.mjs",
+    "assets": "node tools/fetch-demo-assets.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.187.0",
+    "directed-lighting": "*"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    },
+    "directed-lighting": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "directed-lighting": "github:directed-games/directed-lighting#67a60d258eb33915ed08e568e1baa8017a6eb370",
+    "esbuild": "^0.28.2",
+    "three": "0.187.0"
+  }
+}

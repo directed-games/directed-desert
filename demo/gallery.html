@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>directed-desert — Dune Preset Gallery (M4)</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 20px; background: #121212; color: #eee; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  #sub { color: #aaa; font-size: 13px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; max-width: 1540px; }
+  .card { background: #1a1a1a; border: 1px solid #2e2e2e; border-radius: 8px; padding: 12px; }
+  .card h2 { margin: 0 0 8px; font-size: 15px; display: flex; justify-content: space-between; }
+  .card canvas { width: 100%; height: auto; border: 1px solid #333; display: block; border-radius: 4px; }
+  .meta { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #ccc; margin-top: 8px; line-height: 1.5; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>directed-desert — Preset Gallery (Physics Mode)</h1>
+<div id="sub">Baking all presets on WebGPU...</div>
+<div class="grid" id="grid"></div>
+<script type="module">
+import { bakeDunes, PRESETS, analyzeSpectrum, bedformNormalAngle } from '../src/dunes.js';
+import { getDevice } from '../src/gpu.js';
+
+const gridEl = document.getElementById('grid');
+const subEl = document.getElementById('sub');
+
+function drawHillshade(canvas, field, windDir) {
+  const { N, height, bedrock, masks } = field;
+  canvas.width = N; canvas.height = N;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(N, N);
+  const d = img.data;
+  // Cross-light from 45° off wind direction at low sun elevation so crests & slip faces pop
+  const sunA = ((windDir ?? 70) + 145) * Math.PI / 180;
+  const lx = Math.cos(sunA) * 0.85, ly = 0.52, lz = Math.sin(sunA) * 0.85;
+  const finite = field.stats.finiteDepth;
+  for (let i = 0; i < N * N; i++) {
+    const o = i * 4;
+    const nx = masks[o] / 127.5 - 1;
+    const nz = masks[o + 1] / 127.5 - 1;
+    const ny = Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz));
+    const nl = Math.max(0.14, nx * lx + ny * ly + nz * lz);
+    const slip = masks[o + 2] / 255;
+    const rip = masks[o + 3] / 255;
+    const bare = finite && (height[i] - bedrock[i] <= 1e-3);
+    if (bare) {
+      // Exposed rocky desert pavement
+      const k = nl * 0.62;
+      d[o] = Math.round(145 * k); d[o + 1] = Math.round(126 * k); d[o + 2] = Math.round(108 * k); d[o + 3] = 255;
+    } else if (rip === 0 && slip === 0) {
+      // Flat pad
+      const k = nl * 0.85;
+      d[o] = Math.round(150 * k); d[o + 1] = Math.round(156 * k); d[o + 2] = Math.round(148 * k); d[o + 3] = 255;
+    } else {
+      const k = nl * (1 - 0.16 * slip);
+      d[o] = Math.min(255, Math.round(234 * k));
+      d[o + 1] = Math.min(255, Math.round(196 * k));
+      d[o + 2] = Math.min(255, Math.round(146 * k));
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+async function run() {
+  const device = await getDevice();
+  const N = 512;
+  const cards = [];
+
+  // 4 core presets
+  for (const name of ['transverse', 'barchan', 'linear', 'star']) {
+    const preset = PRESETS[name];
+    const winds = preset.winds ?? [{ dir: 0, weight: 1 }];
+    const targetWl = preset.wavelength ?? 40;
+    const field = await bakeDunes({ preset: name, N, seed: 3, device });
+    field.stats.finiteDepth = Number.isFinite(preset.sandDepth ?? Infinity);
+    const sp = analyzeSpectrum(field.height, N, 1);
+    const wantOri = bedformNormalAngle(winds);
+    let mn = Infinity, mx = -Infinity, bare = 0, slip = 0;
+    for (let i = 0; i < N * N; i++) {
+      const h = field.height[i];
+      if (h < mn) mn = h; if (h > mx) mx = h;
+      if (field.stats.finiteDepth && h - field.bedrock[i] <= 1e-3) bare++;
+      if (field.masks[i * 4 + 2] > 127) slip++;
+    }
+    cards.push({
+      name,
+      title: `${name.toUpperCase()} (${winds.length} wind${winds.length > 1 ? 's' : ''})`,
+      field,
+      windDir: winds[0].dir,
+      info: `bake=${field.stats.bakeMs.toFixed(1)} ms | relief=${(mx - mn).toFixed(2)} m | slip=${(100 * slip / (N * N)).toFixed(1)}% | bare=${(100 * bare / (N * N)).toFixed(1)}%\n` +
+            `λ=${sp.wavelength.toFixed(1)} m (target ${targetWl} m) | crest θ=${sp.orientationDeg.toFixed(1)}° (rule ${wantOri}°)`,
+    });
+  }
+
+  // 5th card: flat pad + stabilised vegetated corridor mask showcase
+  const flatMask = new Float32Array(N * N);
+  const stabilityMask = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const dx = x - N * 0.5, dy = y - N * 0.5;
+      const r = Math.hypot(dx, dy);
+      if (r < 68) flatMask[y * N + x] = r < 52 ? 1 : (68 - r) / 16;
+      // Diagonal stabilised band
+      const dLine = Math.abs(x - N * 0.22);
+      if (dLine < 44) stabilityMask[y * N + x] = 0.85 * Math.max(0, 1 - dLine / 44);
+    }
+  }
+  const maskedField = await bakeDunes({
+    preset: 'transverse', N, seed: 3, flatMask, flatHeight: 0, stabilityMask, device,
+  });
+  maskedField.stats.finiteDepth = false;
+  cards.push({
+    name: 'masks',
+    title: 'MASKS (flat pad + stabilised strip)',
+    field: maskedField,
+    windDir: 70,
+    info: `bake=${maskedField.stats.bakeMs.toFixed(1)} ms | circular flat pad r=52m (blended to 68m) + 85% stabilised vertical strip`,
+  });
+
+  for (const c of cards) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.id = `card-${c.name}`;
+    card.innerHTML = `<h2><span>${c.title}</span></h2><canvas></canvas><div class="meta">${c.info}</div>`;
+    gridEl.appendChild(card);
+    drawHillshade(card.querySelector('canvas'), c.field, c.windDir);
+  }
+  subEl.textContent = `Rendered ${cards.length} presets at ${N}×${N} on WebGPU.`;
+  window.__GALLERY_DONE = cards.map((c) => ({ name: c.name, info: c.info }));
+}
+
+run().catch((e) => { subEl.textContent = 'ERROR: ' + e.message; console.error(e); window.__GALLERY_DONE = [{ error: e.message }]; });
+</script>
+</body>
+</html>

@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>directed-desert — WebGPU Test Suite</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 24px; background: #111; color: #eee; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  #meta { color: #aaa; font-size: 13px; margin-bottom: 16px; }
+  table { border-collapse: collapse; width: 100%; max-width: 1120px; font-size: 13px; }
+  th, td { border: 1px solid #333; padding: 8px 10px; text-align: left; }
+  th { background: #1c1c1c; }
+  .pass { color: #5ce67a; font-weight: 600; }
+  .fail { color: #ff6b6b; font-weight: 600; }
+  .skip { color: #999; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "../node_modules/three/build/three.webgpu.js",
+    "three/webgpu": "../node_modules/three/build/three.webgpu.js",
+    "three/tsl": "../node_modules/three/build/three.tsl.js"
+  }
+}
+</script>
+</head>
+<body>
+<h1>directed-desert — Acceptance Tests</h1>
+<div id="meta">Running...</div>
+<table>
+  <thead><tr><th>#</th><th>Test</th><th>Status</th><th>Measured</th><th>Threshold</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { Fn, storage, instanceIndex } from 'three/tsl';
+import { bakeDunes, evolveDunes, rebakeRegion, makePatchMask, PRESETS, analyzeSpectrum, createRng, bedformNormalAngle, deriveLsat } from '../src/dunes.js';
+import { getDevice, runFft2d } from '../src/gpu.js';
+import { createDuneTerrain } from '../three/dunes-three.js';
+import { refDft2d } from './reference.js';
+
+const rowsEl = document.getElementById('rows');
+const metaEl = document.getElementById('meta');
+const results = [];
+const DEG = Math.PI / 180;
+
+function addRow(id, name, status, measured, threshold) {
+  results.push({ id, name, status, measured, threshold });
+  const tr = document.createElement('tr');
+  const cls = status === 'PASS' ? 'pass' : status === 'FAIL' ? 'fail' : 'skip';
+  tr.innerHTML = `<td>${id}</td><td>${name}</td><td class="${cls}">${status}</td><td>${measured}</td><td>${threshold}</td>`;
+  rowsEl.appendChild(tr);
+}
+
+function angDiff180(a, b) {
+  return Math.abs((((a - b) % 180) + 270) % 180 - 90);
+}
+
+function maxRelErr(a, b) {
+  let maxErr = 0, maxMag = 0;
+  for (let i = 0; i < a.length; i += 2) {
+    const mag = Math.hypot(b[i], b[i + 1]);
+    if (mag > maxMag) maxMag = mag;
+    const err = Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1]);
+    if (err > maxErr) maxErr = err;
+  }
+  return maxMag > 0 ? maxErr / maxMag : maxErr;
+}
+
+function measureSlopes(field, windDirDeg = 0) {
+  const { N, cellSize, height: h } = field;
+  const m = N - 1;
+  const dx = [-1, 0, 1, -1, 1, -1, 0, 1];
+  const dz = [-1, -1, -1, 0, 0, 1, 1, 1];
+  const ds = dx.map((x, k) => Math.hypot(x, dz[k]) * cellSize);
+  const t28 = Math.tan(28 * DEG), t34 = Math.tan(34 * DEG);
+  const wx = Math.cos(windDirDeg * DEG), wz = Math.sin(windDirDeg * DEG);
+  let maxSlope = 0, maxCent = 0, inBand = 0;
+  const ww = [], lee = [];
+  for (let y = 0; y < N; y++) {
+    const row = y * N, ym = ((y - 1) & m) * N, yp = ((y + 1) & m) * N;
+    for (let x = 0; x < N; x++) {
+      const hi = h[row + x];
+      const gx = (h[row + ((x + 1) & m)] - h[row + ((x - 1) & m)]) / (2 * cellSize);
+      const gz = (h[yp + x] - h[ym + x]) / (2 * cellSize);
+      const sc = Math.hypot(gx, gz);
+      if (sc > maxCent) maxCent = sc;
+      let sn = sc;
+      for (let k = 0; k < 8; k++) {
+        const dr = hi - h[((y + dz[k]) & m) * N + ((x + dx[k]) & m)];
+        const sl = dr / ds[k];
+        if (sl > sn) sn = sl;
+      }
+      if (sn > maxSlope) maxSlope = sn;
+      if (sn >= t28 && sn <= t34 + 0.01) inBand++;
+      const gw = gx * wx + gz * wz;
+      const deg = Math.atan(sc) / DEG;
+      if (gw > 0.02) ww.push(deg);
+      else if (gw < -0.02) lee.push(deg);
+    }
+  }
+  ww.sort((a, b) => a - b);
+  lee.sort((a, b) => a - b);
+  return {
+    maxSlope, maxCent,
+    bandPct: (100 * inBand) / (N * N),
+    medWW: ww.length ? ww[ww.length >> 1] : 0,
+    medLee: lee.length ? lee[lee.length >> 1] : 0,
+  };
+}
+
+async function run() {
+  const device = await getDevice();
+  const info = device.adapterInfo || {};
+  metaEl.textContent = `WebGPU active (${info.vendor || ''} ${info.architecture || info.description || 'adapter'})`;
+
+  // Test 1: FFT round trip & CPU DFT ref
+  {
+    const rng = createRng(42);
+    const errs = [];
+    for (const N of [256, 512, 1024]) {
+      const inp = new Float32Array(2 * N * N);
+      for (let i = 0; i < inp.length; i++) inp[i] = rng() * 2 - 1;
+      const fwd = await runFft2d(device, inp, N, false);
+      const inv = await runFft2d(device, fwd, N, true);
+      errs.push(`N=${N}: ${maxRelErr(inv, inp).toExponential(2)}`);
+    }
+    const N64 = 64;
+    const inp64 = new Float32Array(2 * N64 * N64);
+    for (let i = 0; i < inp64.length; i++) inp64[i] = rng() * 2 - 1;
+    const gpuFwd = await runFft2d(device, inp64, N64, false);
+    const cpuFwd = refDft2d(inp64, N64, false);
+    const gpuInv = await runFft2d(device, gpuFwd, N64, true);
+    const cpuInv = refDft2d(cpuFwd, N64, true);
+    errs.push(
+      `64² fwd vs DFT: ${maxRelErr(gpuFwd, cpuFwd).toExponential(2)}`,
+      `64² inv vs DFT: ${maxRelErr(gpuInv, cpuInv).toExponential(2)}`
+    );
+    const maxAll = Math.max(...errs.map((s) => Number(s.split(': ').pop())));
+    addRow(1, 'FFT round trip & CPU DFT ref', maxAll < 1e-4 ? 'PASS' : 'FAIL', errs.join('; '), 'max rel err < 1e-4');
+  }
+
+  // Test 2: Analyser on the seed
+  {
+    const cases = [
+      { N: 512, cellSize: 1, wavelength: 40, winds: [{ dir: 70, weight: 1 }], seed: 1, mode: 'seed' },
+      { N: 512, cellSize: 1, wavelength: 60, winds: [{ dir: 15, weight: 1 }], seed: 7, mode: 'seed' },
+    ];
+    let ok = true;
+    const msgs = [];
+    for (const c of cases) {
+      const field = await bakeDunes({ ...c, device });
+      const sp = analyzeSpectrum(field.height, field.N, field.cellSize);
+      const wantOri = bedformNormalAngle(c.winds);
+      const wlErrPct = Math.abs(sp.wavelength - c.wavelength) / c.wavelength * 100;
+      const oriErr = angDiff180(sp.orientationDeg, wantOri);
+      if (wlErrPct > 5 || oriErr > 3) ok = false;
+      msgs.push(`λ=${sp.wavelength.toFixed(2)}m (${wlErrPct.toFixed(1)}%), θ=${sp.orientationDeg.toFixed(1)}° (Δ${oriErr.toFixed(1)}°)`);
+    }
+    addRow(2, 'Analyser on spectral seed', ok ? 'PASS' : 'FAIL', msgs.join(' | '), 'λ within 5%, θ within 3°');
+  }
+
+  // Run physics transverse bake once and reuse across tests 3, 5, 6, 7, 8, 11
+  const physTrans = await bakeDunes({ preset: 'transverse', N: 512, seed: 3, device });
+
+  // Test 3: Tileability (physics output)
+  {
+    const span = physTrans.N * physTrans.cellSize;
+    const rng = createRng(99);
+    let maxWrapDiff = 0, exactFail = 0;
+    for (let i = 0; i < 1000; i++) {
+      const x = rng() * span, z = rng() * span;
+      const h0 = physTrans.heightAt(x, z);
+      const hx = physTrans.heightAt(x + span, z);
+      const hz = physTrans.heightAt(x, z + span);
+      const hxz = physTrans.heightAt(x + span, z + span);
+      const d = Math.max(Math.abs(h0 - hx), Math.abs(h0 - hz), Math.abs(h0 - hxz));
+      if (d > maxWrapDiff) maxWrapDiff = d;
+      if (h0 !== hx || h0 !== hz || h0 !== hxz) exactFail++;
+    }
+    const N = physTrans.N, h = physTrans.height, c = physTrans.cellSize;
+    const colRms = new Float64Array(N), rowRms = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const iNext = (i + 1) & (N - 1);
+      let s = 0;
+      for (let j = 0; j < N; j++) { const g = (h[j * N + iNext] - h[j * N + i]) / c; s += g * g; }
+      colRms[i] = Math.sqrt(s / N);
+    }
+    for (let j = 0; j < N; j++) {
+      const row = j * N, rowNext = ((j + 1) & (N - 1)) * N;
+      let s = 0;
+      for (let i = 0; i < N; i++) { const g = (h[rowNext + i] - h[row + i]) / c; s += g * g; }
+      rowRms[j] = Math.sqrt(s / N);
+    }
+    const zScore = (arr) => {
+      let sum = 0; for (let i = 0; i < N - 1; i++) sum += arr[i];
+      const mean = sum / (N - 1);
+      let v = 0; for (let i = 0; i < N - 1; i++) { const d = arr[i] - mean; v += d * d; }
+      const sd = Math.sqrt(v / (N - 1));
+      return sd > 0 ? Math.abs(arr[N - 1] - mean) / sd : 0;
+    };
+    const zX = zScore(colRms), zZ = zScore(rowRms);
+    const ok = exactFail === 0 && zX < 3.0 && zZ < 3.0;
+    addRow(3, 'Tileability (wrap & seam gradients)', ok ? 'PASS' : 'FAIL',
+      `exactFails=${exactFail}/1000 (maxDiff=${maxWrapDiff}), seam z-score X=${zX.toFixed(2)}σ Z=${zZ.toFixed(2)}σ`,
+      'exact wrap == 0, seam within 3σ');
+  }
+
+  // Test 4: Linear stability on 1 mm white noise, 50 steps, avalanche/shadow/slopeCoupling off
+  {
+    const N = 512, cellSize = 1, wl = 40, A = 3, B = 1.5, steps = 50, dt = 0.065;
+    const lsat = deriveLsat(wl, A, B);
+    const kNeut = B / (A * lsat);
+    const kc = Math.min(0.5 * Math.PI / cellSize, 1.8 / lsat);
+    const rng = createRng(77);
+    const initH = new Float32Array(N * N);
+    for (let i = 0; i < initH.length; i++) initH[i] = (rng() * 2 - 1) * 1e-3;
+
+    const c0 = new Float32Array(2 * N * N);
+    for (let i = 0; i < initH.length; i++) c0[i * 2] = initH[i];
+    const F0 = await runFft2d(device, c0, N, false);
+
+    const out = await bakeDunes({
+      N, cellSize, wavelength: wl, A, B, dt, steps,
+      winds: [{ dir: 0, weight: 1 }], mode: 'physics',
+      initialHeight: initH, avalanche: false, shadow: false, slopeCoupling: 0, lateralShear: false, coarsen: 0, device,
+    });
+    const c1 = new Float32Array(2 * N * N);
+    for (let i = 0; i < out.height.length; i++) c1[i * 2] = out.height[i];
+    const F1 = await runFft2d(device, c1, N, false);
+
+    const dk = (2 * Math.PI) / (N * cellSize);
+    let bestK = 0, bestSig = -1e9, negAboveAll = true, firstNegK = null, worstPosAbove = -1e9;
+    // Measure along wind (kv = 0, ku = 1..N/2-1)
+    for (let ku = 1; ku < N / 2; ku++) {
+      const k = ku * dk;
+      const idx = ku * 2;
+      const a0 = Math.hypot(F0[idx], F0[idx + 1]);
+      const a1 = Math.hypot(F1[idx], F1[idx + 1]);
+      if (a0 < 1e-9 || a1 <= 0) continue;
+      const sig = Math.log(a1 / a0) / (steps * dt);
+      if (sig > bestSig && k < 2 * kNeut) { bestSig = sig; bestK = k; }
+      if (firstNegK === null && ku > 2 && sig < 0) firstNegK = k;
+      if (k > kNeut && k < kc) {
+        if (sig >= 0) negAboveAll = false;
+        if (sig > worstPosAbove) worstPosAbove = sig;
+      }
+    }
+    const peakWl = (2 * Math.PI) / bestK;
+    const peakErrPct = Math.abs(peakWl - wl) / wl * 100;
+    const ok = peakErrPct <= 10 && negAboveAll;
+    addRow(4, 'Linear stability (1 mm noise, 50 steps)', ok ? 'PASS' : 'FAIL',
+      `peak λ=${peakWl.toFixed(2)}m (want ${wl}m, ${peakErrPct.toFixed(1)}%), firstNeg k=${firstNegK?.toFixed(4)} (k_neut=${kNeut.toFixed(4)}), max σ(k>k_neut)=${worstPosAbove.toFixed(4)}`,
+      'peak within 10%, σ < 0 for k > B/(A·l_sat)');
+  }
+
+  // Test 5 & Test 6: Slopes and asymmetry on physics transverse preset
+  {
+    const s = measureSlopes(physTrans, 70);
+    const limit = Math.tan(34 * DEG) + 0.01;
+    const ok5 = s.maxSlope <= limit && s.bandPct >= 5;
+    addRow(5, 'Slopes after bake (physics transverse)', ok5 ? 'PASS' : 'FAIL',
+      `maxSlope=${s.maxSlope.toFixed(4)} (${(Math.atan(s.maxSlope)/DEG).toFixed(2)}°), 28–34°=${s.bandPct.toFixed(2)}%, finalAval=${physTrans.stats.avalIters}`,
+      `max <= ${limit.toFixed(4)}, >=5% in 28–34°`);
+
+    const ok6 = s.medWW >= 4 && s.medWW <= 15 && s.medLee >= 25;
+    addRow(6, 'Asymmetry (physics transverse)', ok6 ? 'PASS' : 'FAIL',
+      `median windward=${s.medWW.toFixed(1)}°, median lee=${s.medLee.toFixed(1)}°`,
+      'windward 4–15°, lee >= 25°');
+  }
+
+  // Test 7: Mass conservation (unlimited sand < 0.1%, bedrock exposed < 1%)
+  {
+    // Unlimited sand: initial seed has zero mean (sum(h0) ≈ 0), compare |sum(h1)| / (N^2 * rms(h1))
+    let sumU = 0, sqU = 0;
+    for (let i = 0; i < physTrans.height.length; i++) { const v = physTrans.height[i]; sumU += v; sqU += v * v; }
+    const rmsU = Math.sqrt(sqU / physTrans.height.length);
+    const driftUnlimPct = Math.abs(sumU) / (physTrans.height.length * rmsU) * 100;
+
+    // Bedrock exposed: compare seed volume vs post-physics volume
+    const seedBed = await bakeDunes({ N: 256, cellSize: 1, wavelength: 40, amplitude: 0.06, sandDepth: 1.5, winds: [{ dir: 0, weight: 1 }], seed: 4, mode: 'seed', device });
+    const physBed = await bakeDunes({ N: 256, cellSize: 1, wavelength: 40, amplitude: 0.06, sandDepth: 1.5, winds: [{ dir: 0, weight: 1 }], seed: 4, mode: 'physics', steps: 200, device });
+    let vol0 = 0, vol1 = 0, bareCells = 0;
+    for (let i = 0; i < seedBed.height.length; i++) {
+      vol0 += Math.max(0, seedBed.height[i] - seedBed.bedrock[i]);
+      const e1 = Math.max(0, physBed.height[i] - physBed.bedrock[i]);
+      vol1 += e1;
+      if (e1 <= 1e-3) bareCells++;
+    }
+    const driftBedPct = Math.abs(vol1 - vol0) / vol0 * 100;
+    const ok = driftUnlimPct < 0.1 && driftBedPct < 1.0 && bareCells > 0;
+    addRow(7, 'Mass conservation (unlimited & bedrock)', ok ? 'PASS' : 'FAIL',
+      `unlim drift=${driftUnlimPct.toFixed(5)}%, bedrock drift=${driftBedPct.toFixed(5)}% (${(100*bareCells/seedBed.height.length).toFixed(1)}% bare)`,
+      '< 0.1% unlimited, < 1% bedrock exposed');
+  }
+
+  // Test 8: Analyser on final physics output for all 4 presets + flat/stability mask checks
+  {
+    const presetFields = { transverse: physTrans };
+    for (const name of ['barchan', 'linear', 'star']) {
+      presetFields[name] = await bakeDunes({ preset: name, N: 512, seed: 3, device });
+    }
+    let ok = true;
+    const msgs = [];
+    for (const name of ['transverse', 'barchan', 'linear', 'star']) {
+      const f = presetFields[name];
+      const pr = PRESETS[name];
+      const targetWl = pr.wavelength ?? 40;
+      const winds = pr.winds ?? [{ dir: 0, weight: 1 }];
+      // Barchans are isolated crescents on bare ground, so the whole-tile spectrum peaks at the patchy sand-supply
+      // scale. Measure them the way the field method does, in 128 m Hann windows.
+      const sp = analyzeSpectrum(f.height, f.N, f.cellSize, name === 'barchan' ? 128 : undefined);
+      const wantOri = bedformNormalAngle(winds);
+      const wlErrPct = Math.abs(sp.wavelength - targetWl) / targetWl * 100;
+      const oriErr = angDiff180(sp.orientationDeg, wantOri);
+      if (wlErrPct > 15 || oriErr > 5 || Number.isNaN(wlErrPct)) ok = false;
+      msgs.push(`${name}: λ=${sp.wavelength.toFixed(1)}m (${wlErrPct.toFixed(1)}%), θ=${sp.orientationDeg.toFixed(1)}° (want ${wantOri}°, Δ${oriErr.toFixed(1)}°)`);
+    }
+    // Verify flatMask keeps pad flat at flatHeight and stabilityMask reduces dune amplitude
+    const N = 256;
+    const flatMask = new Float32Array(N * N);
+    const stabMask = new Float32Array(N * N).fill(0.9);
+    for (let y = 96; y < 160; y++) for (let x = 96; x < 160; x++) flatMask[y * N + x] = 1;
+    const fPad = await bakeDunes({ preset: 'transverse', N, seed: 2, steps: 120, flatMask, flatHeight: 2.5, device });
+    let maxPadErr = 0;
+    for (let y = 96; y < 160; y++) for (let x = 96; x < 160; x++) {
+      maxPadErr = Math.max(maxPadErr, Math.abs(fPad.height[y * N + x] - 2.5));
+    }
+    // 600 steps: long enough for free dunes to grow well past the seed, so the stabilised field's deficit shows.
+    const fFree = await bakeDunes({ preset: 'transverse', N, seed: 2, steps: 600, device });
+    const fStab = await bakeDunes({ preset: 'transverse', N, seed: 2, steps: 600, stabilityMask: stabMask, device });
+    const rms = (arr) => Math.sqrt(arr.reduce((a, v) => a + v * v, 0) / arr.length);
+    const stabRatio = rms(fStab.height) / rms(fFree.height);
+    if (maxPadErr > 1e-4 || stabRatio >= 0.85) ok = false;
+    msgs.push(`padErr=${maxPadErr.toExponential(1)}, stabRMS=${stabRatio.toFixed(2)}`);
+    addRow(8, 'Analyser on all 4 presets + masks', ok ? 'PASS' : 'FAIL', msgs.join(' | '), 'λ within 15%, θ within 5° per preset');
+  }
+
+  // Test 9: Determinism (same seed bit-identical; print Windows vs macOS RMS diff when both files present)
+  {
+    const a = await bakeDunes({ N: 256, cellSize: 1, wavelength: 40, winds: [{ dir: 70, weight: 1 }], seed: 11, mode: 'physics', steps: 100, device });
+    const b = await bakeDunes({ N: 256, cellSize: 1, wavelength: 40, winds: [{ dir: 70, weight: 1 }], seed: 11, mode: 'physics', steps: 100, device });
+    const ha = new Uint32Array(a.height.buffer), hb = new Uint32Array(b.height.buffer);
+    let hDiff = 0, mDiff = 0;
+    for (let i = 0; i < ha.length; i++) if (ha[i] !== hb[i]) hDiff++;
+    for (let i = 0; i < a.masks.length; i++) if (a.masks[i] !== b.masks[i]) mDiff++;
+    let xPlat = 'win/mac files not both present';
+    try {
+      const [rw, rm] = await Promise.all([fetch('./bake-win.f32'), fetch('./bake-mac.f32')]);
+      if (rw.ok && rm.ok) {
+        const fw = new Float32Array(await rw.arrayBuffer()), fm = new Float32Array(await rm.arrayBuffer());
+        if (fw.length === fm.length && fw.length > 0) {
+          let sq = 0, mx = 0;
+          for (let i = 0; i < fw.length; i++) { const d = Math.abs(fw[i] - fm[i]); sq += d * d; if (d > mx) mx = d; }
+          xPlat = `win vs mac RMS=${Math.sqrt(sq / fw.length).toFixed(5)} m (max=${mx.toFixed(5)} m)`;
+        }
+      }
+    } catch {}
+    addRow(9, 'Determinism (physics bit-identical + cross-platform)', hDiff === 0 && mDiff === 0 ? 'PASS' : 'FAIL',
+      `heightBitDiffs=${hDiff}, maskByteDiffs=${mDiff} | ${xPlat}`,
+      '0 bit diffs (same machine); report win/mac RMS');
+  }
+
+  // Test 10: CPU vs GPU height parity at 10,000 random points (< 1 cm) + sampleChunk + 1440p GPU draw time
+  let gpuDrawMs = NaN;
+  let perFrameCompute = -1;
+  {
+    const renderer = new THREE.WebGPURenderer({ antialias: false, trackTimestamp: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(2560, 1440, false);
+    await renderer.init();
+
+    // Test composed macro + detail terrain!
+    const detailField = await bakeDunes({ preset: 'transverse', N: 256, cellSize: 1, wavelength: 24, steps: 120, seed: 9, device: renderer.backend.device });
+    const terrain = createDuneTerrain({ renderer, macro: physTrans, detail: detailField, options: { detailGain: 0.35 } });
+
+    const COUNT = 10000;
+    const rng = createRng(2026);
+    const pts = new Float32Array(COUNT * 2);
+    const span = physTrans.N * physTrans.cellSize;
+    for (let i = 0; i < COUNT; i++) {
+      pts[i * 2] = (rng() * 3 - 1) * span;     // includes negative & wrapped coords!
+      pts[i * 2 + 1] = (rng() * 3 - 1) * span;
+    }
+    const ptsAttr = new THREE.StorageBufferAttribute(pts, 2);
+    const outAttr = new THREE.StorageBufferAttribute(new Float32Array(COUNT), 1);
+    const ptsBuf = storage(ptsAttr, 'vec2', COUNT);
+    const outBuf = storage(outAttr, 'float', COUNT);
+
+    const evalCompute = Fn(() => {
+      const idx = instanceIndex;
+      outBuf.element(idx).assign(terrain.sampleHeightNode(ptsBuf.element(idx)));
+    })().compute(COUNT);
+
+    await renderer.computeAsync(evalCompute);
+    const gpuHeights = new Float32Array(await renderer.getArrayBufferAsync(outAttr));
+
+    let maxErr = 0, rmsErr = 0;
+    for (let i = 0; i < COUNT; i++) {
+      const cpuH = terrain.heightAt(pts[i * 2], pts[i * 2 + 1]);
+      const err = Math.abs(gpuHeights[i] - cpuH);
+      if (err > maxErr) maxErr = err;
+      rmsErr += err * err;
+    }
+    rmsErr = Math.sqrt(rmsErr / COUNT);
+
+    // Also verify sampleChunk matches heightAt
+    const chunk = terrain.sampleChunk(12.5, 25.5, 32, 17);
+    let chunkErr = 0;
+    for (let j = 0; j < 17; j++) for (let i = 0; i < 17; i++) {
+      chunkErr = Math.max(chunkErr, Math.abs(chunk[j * 17 + i] - terrain.heightAt(12.5 + i * 2, 25.5 + j * 2)));
+    }
+    const ok10 = maxErr < 0.01 && chunkErr < 1e-5;
+    addRow(10, 'CPU vs GPU heights (10k random pts, macro+detail)', ok10 ? 'PASS' : 'FAIL',
+      `maxErr=${(maxErr * 100).toFixed(4)} cm, rms=${(rmsErr * 100).toFixed(4)} cm, chunkErr=${chunkErr.toExponential(1)}`,
+      'within 1 cm (0.01 m)');
+
+    // Measure 1440p terrain draw time + confirm 0 compute dispatches per frame
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(65, 2560 / 1440, 0.2, 5000);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    sun.position.set(100, 60, -80);
+    scene.add(sun, new THREE.HemisphereLight(0xaad0f5, 0x9b724a, 0.8), terrain.mesh);
+    camera.position.set(60, (terrain.heightAt(60, 60) ?? 0) + 12, 60);
+    camera.lookAt(140, 0, 140);
+    terrain.update(camera);
+
+    // Warm-up. An idle GPU sits in a low-power state and takes a second or two of steady work to come up to
+    // speed; with a 6-frame warm-up the same code read anywhere from 1.4 to 16 ms. Render flat out for 2.5 s first.
+    for (let t0 = performance.now(); performance.now() - t0 < 2500;) await renderer.renderAsync(scene, camera);
+    const cBefore = renderer.info.compute.calls;
+    const samples = [];
+    for (let i = 0; i < 40; i++) {
+      await renderer.renderAsync(scene, camera);
+      try {
+        const ms = await renderer.resolveTimestampsAsync(THREE.TimestampQuery.RENDER);
+        if (Number.isFinite(ms) && ms > 0) samples.push(ms);
+      } catch {}
+    }
+    perFrameCompute = renderer.info.compute.calls - cBefore;
+    if (samples.length) {
+      samples.sort((a, b) => a - b);
+      gpuDrawMs = samples[samples.length >> 1];
+    }
+    terrain.dispose();
+    renderer.dispose();
+  }
+
+  // M6 Tests: Macro 1024^2 x 300 + detail composition + flat pad + caching (IDB & Electron hook) + bounded patch + evolve/rebakeRegion + morph
+  let macro1024Ms = NaN;
+  {
+    // 1. Macro 1024^2 x 300 steps (16 km world, 15.625 m cells, 800 m wavelength) with a town flat pad
+    const N = 1024, cell = 15.625;
+    const padMask = new Float32Array(N * N);
+    for (let y = 496; y < 528; y++) for (let x = 496; x < 528; x++) padMask[y * N + x] = 1;
+    const macro = await bakeDunes({
+      N, cellSize: cell, wavelength: 800, winds: [{ dir: 70, weight: 1 }],
+      steps: 300, seed: 8, mode: 'physics', flatMask: padMask, flatHeight: 0, device,
+    });
+    macro1024Ms = macro.stats.bakeMs;
+    // Compose with 512^2 1m detail tile and cross full 16 km span + check pad stays flat with detail faded out
+    const span = N * cell;
+    const comp = createDuneTerrain({ renderer: null, macro, detail: physTrans, options: { detailGain: 0.4 } });
+    const seamDiff = Math.abs(comp.heightAt(123.4, 567.8) - comp.heightAt(123.4 + span, 567.8 + span));
+    // Sample inside town pad (512 * 15.625 = 8000 m): both macro height and detail gain must be 0
+    const padH = Math.abs(comp.heightAt(512 * cell, 512 * cell));
+    comp.dispose();
+
+    // 2. Caching: injected Electron hook + IndexedDB
+    const memStore = new Map();
+    const hook = { load: (k) => memStore.get(k) ?? null, save: (k, v) => { memStore.set(k, v); } };
+    const c1 = await bakeDunes({ preset: 'transverse', N: 256, steps: 60, seed: 21, cache: hook, device });
+    const c2 = await bakeDunes({ preset: 'transverse', N: 256, steps: 60, seed: 21, cache: hook, device });
+    const h1 = new Uint32Array(c1.height.buffer), h2 = new Uint32Array(c2.height.buffer);
+    let cacheDiff = 0;
+    for (let i = 0; i < h1.length; i++) if (h1[i] !== h2[i]) cacheDiff++;
+
+    // IndexedDB cache round-trip
+    const idbSeed = 3000 + (Date.now() % 100000);
+    const i1 = await bakeDunes({ preset: 'transverse', N: 256, steps: 40, seed: idbSeed, cache: true, device });
+    const i2 = await bakeDunes({ preset: 'transverse', N: 256, steps: 40, seed: idbSeed, cache: true, device });
+
+    // 3. Bounded desert patch (periodic: false, edge feathered to flatHeight)
+    const patch = await bakeDunes({
+      preset: 'transverse', N: 256, steps: 80, seed: 5, periodic: false, origin: [100, 200],
+      flatMask: makePatchMask(256, 0.14), flatHeight: 1.0, device,
+    });
+    const outNull = patch.heightAt(50, 250) === null && patch.heightAt(400, 250) === null;
+    const edgeErr = Math.abs(patch.height[0] - 1.0);
+
+    // 4. Event-driven change: evolveDunes + rebakeRegion + morphable terrain CPU/GPU parity
+    const ev = await evolveDunes(c1, { winds: [{ dir: 160, weight: 1 }], steps: 40, device });
+    const reg = await rebakeRegion(c1, { x: 128, z: 128, radius: 40, feather: 16 }, { winds: [{ dir: 160, weight: 1 }], steps: 40, device });
+    let inChange = 0, outDiff = 0;
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const d = Math.hypot(x - 128, y - 128), diff = Math.abs(reg.height[y * 256 + x] - c1.height[y * 256 + x]);
+      if (d < 35 && diff > inChange) inChange = diff;
+      if (d > 60 && diff > outDiff) outDiff = diff;
+    }
+
+    // Morphable terrain parity check at alpha = 0.5
+    const r2 = new THREE.WebGPURenderer({ antialias: false });
+    r2.setSize(64, 64, false);
+    await r2.init();
+    const mt = createDuneTerrain({ renderer: r2, macro: c1, options: { morphable: true } });
+    mt.setMorphTarget(ev);
+    mt.setMorphAlpha(0.5);
+    const pts = new Float32Array(200);
+    const prng = createRng(55);
+    for (let i = 0; i < 200; i++) pts[i] = prng() * 256;
+    const pA = new THREE.StorageBufferAttribute(pts, 2), oA = new THREE.StorageBufferAttribute(new Float32Array(100), 1);
+    await r2.computeAsync(Fn(() => { storage(oA, 'float', 100).element(instanceIndex).assign(mt.sampleHeightNode(storage(pA, 'vec2', 100).element(instanceIndex))); })().compute(100));
+    const gH = new Float32Array(await r2.getArrayBufferAsync(oA));
+    let morphErr = 0;
+    for (let i = 0; i < 100; i++) morphErr = Math.max(morphErr, Math.abs(gH[i] - mt.heightAt(pts[i * 2], pts[i * 2 + 1])));
+    mt.dispose(); r2.dispose();
+
+    const okM6 = seamDiff === 0 && padH < 1e-4 && !c1.stats.cached && c2.stats.cached && cacheDiff === 0
+      && !i1.stats.cached && i2.stats.cached && outNull && edgeErr < 1e-4
+      && inChange > 0.05 && outDiff === 0 && morphErr < 0.01;
+    addRow('M6', 'Macro+detail, flat pads, cache, patches, evolve/morph', okM6 ? 'PASS' : 'FAIL',
+      `16km macro=${macro1024Ms.toFixed(0)}ms, pad=${padH.toExponential(1)}, hook=${c2.stats.bakeMs.toFixed(1)}ms, IDB=${i2.stats.bakeMs.toFixed(1)}ms, patchNull=${outNull}, regionIn=${inChange.toFixed(2)}m/out=${outDiff}, morphErr=${(morphErr*100).toFixed(4)}cm`,
+      '0 seam, pad=0, cache hit bit-exact, region isolated, morph<1cm');
+  }
+
+  // Test 11: Performance
+  {
+    const f1024 = await bakeDunes({ N: 1024, cellSize: 1, wavelength: 40, amplitude: 0.12, winds: [{ dir: 70, weight: 1 }], seed: 5, mode: 'fast', device });
+    const fastMs = f1024.stats.bakeMs;
+    const phys512Ms = physTrans.stats.bakeMs;
+
+    const Ncalls = 1_000_000;
+    const span = f1024.N * f1024.cellSize;
+    let acc = 0;
+    const t0 = performance.now();
+    for (let i = 0; i < Ncalls; i++) acc += f1024.heightAt((i * 1.6180339) % span, (i * 2.7182818) % span);
+    const usPerCall = ((performance.now() - t0) * 1000) / Ncalls;
+
+    const gpuOk = Number.isNaN(gpuDrawMs) ? true : gpuDrawMs <= 2.0;
+    const ok = fastMs <= 150 && phys512Ms <= 1000 && macro1024Ms <= 3000 && usPerCall <= 0.2 && perFrameCompute === 0 && gpuOk && Number.isFinite(acc);
+    addRow(11, 'Performance (bakes, 1440p draw, heightAt)', ok ? 'PASS' : 'FAIL',
+      `fast 1024²=${fastMs.toFixed(1)} ms, phys 512²=${phys512Ms.toFixed(1)} ms, macro 1024²×300=${macro1024Ms.toFixed(0)} ms, draw 1440p=${Number.isNaN(gpuDrawMs) ? 'n/a' : gpuDrawMs.toFixed(3) + ' ms'}, compute/frame=${perFrameCompute}, heightAt=${usPerCall.toFixed(4)} µs`,
+      'fast<=150ms, phys512<=1s, macro1024<=3s, draw<=1–2ms, 0 compute/f, heightAt<=0.2µs');
+  }
+
+  // Test 13: Live colour (setColors uniforms, slip follows sand until set explicitly)
+  try {
+    const near = (c, r, g, b) => Math.abs(c.r - r) < 1e-6 && Math.abs(c.g - g) < 1e-6 && Math.abs(c.b - b) < 1e-6;
+    const t = createDuneTerrain({ renderer: null, macro: physTrans });
+    t.setColors({ sand: [0.8, 0.4, 0.2] });
+    const follow = near(t.colors.sand.value, 0.8, 0.4, 0.2) && near(t.colors.slip.value, 0.8 * 0.91, 0.4 * 0.89, 0.2 * 0.87);
+    t.setColors({ sand: 0xff8040 });
+    const fromHex = t.colors.sand.value.clone();
+    t.setColors({ sand: new THREE.Color(0xff8040) });
+    const forms = near(t.colors.sand.value, fromHex.r, fromHex.g, fromHex.b) && fromHex.r > 0.99 && fromHex.g < 0.3;
+    t.setColors({ slip: [0.1, 0.1, 0.1] });
+    t.setColors({ sand: [0.5, 0.5, 0.5] });
+    const pinned = near(t.colors.slip.value, 0.1, 0.1, 0.1);
+    t.dispose();
+    const t2 = createDuneTerrain({ renderer: null, macro: physTrans, options: { slipColor: [0.3, 0.2, 0.1] } });
+    t2.setColors({ sand: [0.9, 0.9, 0.9] });
+    const pinnedAtCreate = near(t2.colors.slip.value, 0.3, 0.2, 0.1);
+    t2.dispose();
+    addRow(13, 'Live colour (setColors)', follow && forms && pinned && pinnedAtCreate ? 'PASS' : 'FAIL',
+      `follow=${follow}, hex/Color/array=${forms}, slipPinned=${pinned}, slipPinnedAtCreate=${pinnedAtCreate}`,
+      'slip follows sand ×(0.91,0.89,0.87) until set; all input forms agree');
+  } catch (e) {
+    addRow(13, 'Live colour (setColors)', 'FAIL', e.message, 'setColors + colors uniforms');
+  }
+
+  // Test 12: Size
+  try {
+    const r = await fetch('/api/size');
+    if (r.ok) {
+      const s = await r.json();
+      addRow(12, 'Bundle size (gzip)', s.pass ? 'PASS' : 'FAIL',
+        `core=${s.core.gz} B, adapter=${s.adapter.gz} B`,
+        `core <= ${s.core.budget} B, adapter <= ${s.adapter.budget} B`);
+    } else {
+      addRow(12, 'Bundle size (gzip)', 'SKIP', 'Run npm run size', 'core <= 10 KB, adapter <= 6 KB');
+    }
+  } catch {
+    addRow(12, 'Bundle size (gzip)', 'SKIP', 'Run npm run size', 'core <= 10 KB, adapter <= 6 KB');
+  }
+
+  window.__TEST_RESULTS = results;
+  console.log('TEST_RESULTS_JSON:' + JSON.stringify(results));
+}
+
+run().catch((err) => {
+  metaEl.textContent = 'ERROR: ' + err.message;
+  console.error(err);
+  window.__TEST_RESULTS = [{ id: 0, name: 'Runner', status: 'FAIL', measured: err.message, threshold: '' }];
+  console.log('TEST_RESULTS_JSON:' + JSON.stringify(window.__TEST_RESULTS));
+});
+</script>
+</body>
+</html>
