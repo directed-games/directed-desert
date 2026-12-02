@@ -115,6 +115,15 @@ export function createDuneWind({ terrain, options = {} }) {
   // Gusts: patches of stronger wind some tens of metres across, carried downwind at the wind's speed (ua, ca:
   // metres downwind and across). About 0.3 in a lull, 0.7 most of the time, up to 1.8.
   const gustAt = (ua, ca) => { const g = vn(vec2(ua.div(120.0).sub(uPh.y), ca.div(70.0))).mul(0.65).add(vn(vec2(ua.div(31.0).sub(uPh.z), ca.div(23.0).add(40.0))).mul(0.35)); return g.mul(g).mul(1.5).add(0.3); };
+  // CPU mirror of gustAt(ua, ca) so plants and the lighting kit pulse in lockstep with the spindrift gust fronts.
+  const h2Cpu = (x, y) => { const mx = (((x + 16384) % 256) + 256) % 256, my = (((y + 16384) % 256) + 256) % 256, s = Math.sin(mx * 127.1 + my * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const vnCpu = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), a = h2Cpu(ix, iy), b = h2Cpu(ix + 1, iy), c = h2Cpu(ix, iy + 1), d = h2Cpu(ix + 1, iy + 1); return a + (b - a) * sx + (c - a + (a - b - c + d) * sx) * sy; };
+  function gustAtWorld(x, z) {
+    if (o.strength <= 0.02) return 0;
+    const ua = x * wx + z * wz, ca = z * wx - x * wz, ph = uPh.value;
+    const g = vnCpu(ua / 120 - ph.y, ca / 70) * 0.65 + vnCpu(ua / 31 - ph.z, ca / 23 + 40) * 0.35;
+    return g * g * 1.5 + 0.3;
+  }
 
   // Each plume is drawn as the box that holds it, and every pixel of the box works out how much blown sand its
   // line of sight passes through. So a plume is right from any side: a faint veil from above, a low fringe along
@@ -151,16 +160,20 @@ export function createDuneWind({ terrain, options = {} }) {
     const near = float(1.0).sub(smoothstep(o.radius * 0.72, o.radius, dist)), fade = mix(near, float(1.0).sub(near).mul(float(1.0).sub(smoothstep(o.farRadius * 0.75, o.farRadius, dist))), far);
     const len = pow(I.w, 0.55).mul(1.5).mul(uStrength.add(0.45)).mul(power.mul(0.4).add(0.6));
     const zlo = len.mul(ZLO).sub(ZPAD), zhi = len.mul(ZHI).add(ZPAD);
-    // The eye in the plume's frame: a box has no near faces from inside, so the plume fades as the eye comes up to it.
+    // The eye in the plume's frame: when the camera walks inside (or within 0.4 m of) a plume box, reflecting
+    // positionLocal.y reverses triangle winding so FrontSide culling automatically draws the box's back faces
+    // instead of its near-clipped front faces, letting the sand veil stream right past the eye.
     const rel = cameraPosition.sub(I.xyz), ey = dot(rel.xz, P.xz), ex = dot(rel.xz, W.xz).sub(lean.mul(ey));
     const out = vec3(max(max(ex.negate(), ex.sub(len)), 0.0), max(abs(ey).sub(wide), 0.0), max(max(zlo.sub(rel.y), rel.y.sub(zhi)), 0.0));
+    const outD = length(out), inside = outD.lessThan(0.4);
     // Where a crest runs nearly with the wind, the wind does not blow over it: no plume.
-    const live = power.mul(fade).mul(tall.mul(0.7).add(0.3)).mul(float(1.0).sub(smoothstep(0.9, 1.5, abs(lean)))).mul(smoothstep(0.0, len.mul(0.1).add(0.6), length(out)));
+    const live = power.mul(fade).mul(tall.mul(0.7).add(0.3)).mul(float(1.0).sub(smoothstep(0.9, 1.5, abs(lean)))).mul(mix(float(0.85), float(1.0), smoothstep(0.0, 1.5, outD)));
     vRel.assign(rel);
     vPar.assign(vec4(len, wide, J.z, live));
     const core = I.xyz.add(W.mul(len.mul(0.3))).add(vec3(0, 0.3, 0));
     vAux.assign(vec3(terrain.shadowNode ? terrain.shadowNode(core) : 1.0, lean, wide.div(1.2)));
-    const y = positionLocal.y.mul(-2.0).mul(wide), x = positionLocal.x.add(0.5).mul(len).add(lean.mul(y));
+    const ly = select(inside, positionLocal.y.negate(), positionLocal.y);
+    const y = ly.mul(-2.0).mul(wide), x = positionLocal.x.add(0.5).mul(len).add(lean.mul(y));
     return I.xyz.add(W.mul(x).add(P.mul(y)).add(vec3(0, 1, 0).mul(mix(zlo, zhi, positionLocal.z.add(0.5)))).mul(smoothstep(0.0, 0.02, live)));
   })();
 
@@ -236,21 +249,34 @@ export function createDuneWind({ terrain, options = {} }) {
           .mul(float(1.0).sub(smoothstep(-0.1, 0.2, lean))).mul(clamp(lean.negate(), 0.0, 0.5).mul(1.2).add(1.0))
           .mul(float(1.0).sub(smoothstep(350.0, 700.0, dist)));
         If(pw.greaterThan(0.003), () => {
-          const wF = float(1.0).sub(smoothstep(0.1, 0.3, fC)).mul(float(1.0).sub(smoothstep(1.0, 3.0, fU)));
-          const wB = float(1.0).sub(smoothstep(0.25, 0.8, fC)).mul(float(1.0).sub(smoothstep(4.0, 10.0, fU)));
-          // Streamers: lines that run with the wind about 0.6 m apart, pushed sideways by two sheets of stretched
-          // noise sliding downwind at different speeds, so they wind, crowd and part, and never stay as they were;
-          // a third, broader sheet makes them wide and strong in some places and thin and faint in others.
-          // (Lines of equal value of the noise itself were tried first: they close into rings, like a map's contours.)
-          const cm = cc.add(vn(vec2(u.sub(uPh.x.mul(0.5)).div(9.0), cc.div(5.0))).sub(0.5).mul(1.6));
-          const a1 = vn(vec2(u.sub(uPh.x).div(4.0), cm.div(0.9))), a2 = vn(vec2(u.sub(uPh.x.mul(1.25)).div(5.0).add(31.0), cm.div(0.4).add(7.0)));
-          const broad = smoothstep(0.3, 0.8, vn(vec2(u.sub(uPh.x.mul(0.75)).div(13.5).add(60.0), cm.div(1.3))));
-          const off = abs(fract(cm.div(0.6).add(a1.mul(2.2)).add(a2.mul(0.9))).sub(0.5)).mul(2.0);
-          const line = float(1.0).sub(smoothstep(0.0, broad.mul(0.5).add(0.4), off));
-          const fil = line.mul(smoothstep(0.25, 0.7, a2)).mul(broad.mul(0.75).add(0.25));
-          const S = mix(float(0.16), fil.mul(0.8), wF).add(mix(float(0.26), broad.mul(0.65), wB)).add(0.14);
-          const hide = float(1.0).sub(exp(pw.mul(S).mul(-0.5).div(max(cosV, 0.22)))).mul(0.85);
-          c.assign(mix(c, mix(vec3(terrain.colors.sand), vec3(1.0), 0.18), hide));
+          // Wind shadow behind upwind dunes (Kroy ~14 deg separation bubble, tan(14) = 0.25): calm flat ground in the
+          // lee of a tall ridge before spending the streamer noise taps.
+          let pwUse = pw;
+          if (terrain.sampleHeightNode) {
+            const h0 = positionWorld.y;
+            let sh = float(0.0);
+            for (const dUp of [18.0, 52.0, 120.0]) {
+              sh = max(sh, terrain.sampleHeightNode(positionWorld.xz.sub(W.xz.mul(dUp))).sub(h0).div(dUp));
+            }
+            pwUse = pw.mul(float(1.0).sub(smoothstep(0.14, 0.26, sh)));
+          }
+          If(pwUse.greaterThan(0.003), () => {
+            const wF = float(1.0).sub(smoothstep(0.1, 0.3, fC)).mul(float(1.0).sub(smoothstep(1.0, 3.0, fU)));
+            const wB = float(1.0).sub(smoothstep(0.25, 0.8, fC)).mul(float(1.0).sub(smoothstep(4.0, 10.0, fU)));
+            // Streamers: lines that run with the wind about 0.6 m apart, pushed sideways by two sheets of stretched
+            // noise sliding downwind at different speeds, so they wind, crowd and part, and never stay as they were;
+            // a third, broader sheet makes them wide and strong in some places and thin and faint in others.
+            // (Lines of equal value of the noise itself were tried first: they close into rings, like a map's contours.)
+            const cm = cc.add(vn(vec2(u.sub(uPh.x.mul(0.5)).div(9.0), cc.div(5.0))).sub(0.5).mul(1.6));
+            const a1 = vn(vec2(u.sub(uPh.x).div(4.0), cm.div(0.9))), a2 = vn(vec2(u.sub(uPh.x.mul(1.25)).div(5.0).add(31.0), cm.div(0.4).add(7.0)));
+            const broad = smoothstep(0.3, 0.8, vn(vec2(u.sub(uPh.x.mul(0.75)).div(13.5).add(60.0), cm.div(1.3))));
+            const off = abs(fract(cm.div(0.6).add(a1.mul(2.2)).add(a2.mul(0.9))).sub(0.5)).mul(2.0);
+            const line = float(1.0).sub(smoothstep(0.0, broad.mul(0.5).add(0.4), off));
+            const fil = line.mul(smoothstep(0.25, 0.7, a2)).mul(broad.mul(0.75).add(0.25));
+            const S = mix(float(0.16), fil.mul(0.8), wF).add(mix(float(0.26), broad.mul(0.65), wB)).add(0.14);
+            const hide = float(1.0).sub(exp(pwUse.mul(S).mul(-0.5).div(max(cosV, 0.22)))).mul(0.85);
+            c.assign(mix(c, mix(vec3(terrain.colors.sand), vec3(1.0), 0.18), hide));
+          });
         });
       });
       return c;
@@ -351,6 +377,8 @@ export function createDuneWind({ terrain, options = {} }) {
     mesh, update,
     /** Plumes drawn this frame. */
     get count() { return drawn; },
+    /** Current gust factor (~0.3 lull, ~0.7 typical, up to 1.8 gust; 0 when calm) at world (x, z), matching the GPU gust field. */
+    gustAt: gustAtWorld,
     /** Unit vector toward the sun (or moon) and its colour times its strength, as the lighting kit gives them. */
     setSun(direction, color) { uSun.value.copy(direction).normalize(); if (color) uSunCol.value.copy(color); },
     /** 0 calm, 0.5 a fresh breeze, 1 strong wind, 1.5 a gale. */

@@ -132,7 +132,7 @@
   <label class="slider"><span>Wind<span class="q" tabindex="0" data-tip="How hard the wind blows. Sand streams off the dune crests as a thin, drifting veil that glows when the sun is behind it: at a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does, the small dunes too; a gale lays a haze of sand over the lee slopes; past a gale the air itself fills with sand, the far dunes go, and at the far right it is a full sandstorm with a pale, dim sun (the directed lighting kit only). From a strong wind up the sand also streams along the ground in pale winding streamers, clearest at a low angle and gone in the shelter behind each crest. Each step of the walker kicks up a faint puff of dust that drifts off downwind. Grass, shrubs and trees sway more with it, and footprints fill in sooner: the walker&#39;s trail lasts a minute or two up to a strong wind, under a minute in a gale, a few seconds in a storm. All the way left is a still day; the demo opens in a strong wind.">?</span></span><input id="wind" type="range" min="0" max="3" step="0.05" value="1" /><output id="windOut">strong</output></label>
 
   <h3>Lighting</h3>
-  <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
+  <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
   <div class="row"><button type="button" class="quiet" id="volumetrics" data-tip="The haze in the air and the shafts of light round a low sun. They give sunrise and sunset their glow, and cost the most frame time when looking toward a low sun.">Fog + god rays: ON</button></div>
   <div class="row"><button type="button" class="quiet" id="heathaze" data-tip="The heat shimmer and faint mirage pools in the air near the horizon by day. Turning it off removes the horizon ripple immediately. Directed lighting kit only.">Heat haze: ON</button></div>
 
@@ -288,9 +288,8 @@ shadowEl.addEventListener('input', () => {
   shadowOut.textContent = SHADOW_LABELS[Number(shadowEl.value)] || 'Super';
 });
 // The kit fixes its graphics settings when a rig is made, so a change of shadow quality, or of fog and god rays,
-// builds a new rig at the same hour.
+// builds a new lighting handle at the same hour.
 const rebuildLighting = () => {
-  if (kitName !== 'directed') return;
   const curHour = lighting.hour;
   const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
   lighting.dispose();
@@ -312,7 +311,7 @@ shadowEl.addEventListener('change', () => {
 });
 // Fog + god rays on/off. Only the directed kit has them; under the basic kit the button is hidden.
 const volBtn = $('volumetrics');
-const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.classList.toggle('active', volumetricsOn); volBtn.style.display = kitName === 'directed' ? '' : 'none'; shadowEl.disabled = kitName !== 'directed'; };
+const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.classList.toggle('active', volumetricsOn); volBtn.style.display = kitName === 'directed' ? '' : 'none'; };
 volumetricsOn = lighting.volumetrics ?? volumetricsOn; // a kit=<json> override wins at start
 showVolumetrics();
 volBtn.addEventListener('click', () => { volumetricsOn = !volumetricsOn; showVolumetrics(); rebuildLighting(); applyObjectShadows(); });
@@ -390,7 +389,7 @@ const rockTex = await new Promise((res) => new THREE.TextureLoader().load('./ass
 }, undefined, () => res(null)));
 // A hazy escarpment on the horizon (horizon=0 to leave it out).
 const horizon = params.get('horizon') !== '0' ? createDuneHorizon() : null;
-if (horizon) scene.add(horizon.mesh);
+if (horizon) { horizon.mesh.material.userData.worldVelocity = 'sky'; scene.add(horizon.mesh); }
 let sandHex = params.get('color') ? parseInt(params.get('color'), 16) : null;
 
 async function buildWorld() {
@@ -425,25 +424,28 @@ async function buildWorld() {
   if (terrain) { scene.remove(terrain.mesh); terrain.dispose(); }
   if (grass) { scene.remove(grass.mesh); grass.dispose(); grass = null; }
   terrain = next;
+  const tagVel = (root, mode) => root?.traverse?.((m) => { if (m.material) m.material.userData.worldVelocity = mode; });
+  terrain.material.userData.worldVelocity = 'still';
   const skirtVal = Number($('sandSkirt').value);
-  if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value), sandSkirts: skirtVal } }); scene.add(grass.mesh); }
+  if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value), sandSkirts: skirtVal } }); tagVel(grass.mesh, 'still'); scene.add(grass.mesh); }
   window.__DEMO_GRASS = grass;
   if (rocks) { scene.remove(rocks.mesh); rocks.dispose(); rocks = null; }
-  if (wantRocks) { rocks = createDuneRocks({ terrain, options: { seed, albedo: rockTex, amount: Number(params.get('rockamt') ?? $('rockAmt').value), sandSkirts: skirtVal } }); scene.add(rocks.mesh); }
+  if (wantRocks) { rocks = createDuneRocks({ terrain, options: { seed, albedo: rockTex, amount: Number(params.get('rockamt') ?? $('rockAmt').value), sandSkirts: skirtVal } }); tagVel(rocks.mesh, 'still'); scene.add(rocks.mesh); }
   window.__DEMO_ROCKS = rocks;
   for (const old of [bushes, trees]) if (old) { scene.remove(old.mesh); old.dispose(); }
   bushes = trees = null;
-  if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value), sandSkirts: skirtVal } }); scene.add(bushes.mesh); }
-  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), sandSkirts: skirtVal, farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); scene.add(trees.mesh); }
+  if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value), sandSkirts: skirtVal } }); tagVel(bushes.mesh, 'still'); scene.add(bushes.mesh); }
+  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), sandSkirts: skirtVal, farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); tagVel(trees.mesh, 'still'); scene.add(trees.mesh); }
   applyObjectShadows();
   window.__DEMO_FLORA = { bushes, trees };
   if (wind) { scene.remove(wind.mesh); wind.dispose(); }
   wind = createDuneWind({ terrain, options: { strength: Number(windEl.value), ...JSON.parse(params.get('windopt') || '{}') } });
-  wind.mesh.traverse((m) => { if (m.material) m.material.userData.worldVelocity = 'zero'; }); // the lighting kit's word for: leave this out of the motion vectors (it is haze, not a surface)
+  tagVel(wind.mesh, 'zero'); // the lighting kit's word for: leave this out of the motion vectors (it is haze, not a surface)
   scene.add(wind.mesh);
   applyWind();
   if (prints) { scene.remove(prints.mesh); prints.dispose(); }
   prints = createFootprints({ terrain });
+  tagVel(prints.mesh, 'still');
   scene.add(prints.mesh);
   // trail=x,z,x,z,... lays a line of footprints through those waypoints (used by the match-shots).
   if (params.has('trail')) { const t = nums('trail'), pts = []; for (let i = 0; i + 1 < t.length; i += 2) pts.push([t[i], t[i + 1]]); prints.trail(pts); }
@@ -645,6 +647,15 @@ renderer.setAnimationLoop(() => {
   trees?.update(camera);
   horizon?.update(camera);
   wind?.update(camera);
+  // Unified gusts: modulate plant sway and the lighting kit's wind pulse from the same gust front sweeping the camera.
+  const windVal = Number(windEl.value);
+  if (wind && windVal > 0.02) {
+    const g = wind.gustAt(target.x, target.z), sway = (Math.min(windVal, 1.8) / WIND0) * (0.55 + 0.65 * Math.min(1.8, Math.max(0.3, g)));
+    grass?.setWind?.(sway);
+    bushes?.setWind?.(sway);
+    trees?.setWind?.(0.4 * sway);
+    lighting.setWind?.(terrain?.windDir ?? 70, Math.min(windVal, 2), Math.min(1, Math.max(0, (g - 0.3) / 1.5)));
+  }
   lighting.update(dt, target);
   if (dayMinutes > 0 && showHud && now - hourShown > 250) { hourShown = now; hourEl.value = lighting.hour; showHour(); }
   terrain.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);

@@ -34,8 +34,8 @@ export interface Lighting {
   setHour(hour: number): void;
   /** Optional: runs the day by itself, minutes of real time for 24 hours; 0 stops it. */
   setDayMinutes?(minutes: number): void;
-  /** Optional: one wind for the kit's own dust and haze. direction: degrees, the way it blows toward, as the terrain's windDir; strength: 0 calm to 1 strong and over. */
-  setWind?(direction: number, strength: number): void;
+  /** Optional: one wind for the kit's own dust and haze. direction: degrees, the way it blows toward, as the terrain's windDir; strength: 0 calm to 1 strong and over; gust: optional 0..1 live gust pulse. */
+  setWind?(direction: number, strength: number, gust?: number): void;
   /** Optional: true when setSandstorm does something (the directed kit, from the version that has rig.setSandstorm). */
   canStorm?: boolean;
   /** Optional: 0 clear air to 1 a full sandstorm: the air thickens and turns tan, the sky loses its blue, the sun pales and dims. */

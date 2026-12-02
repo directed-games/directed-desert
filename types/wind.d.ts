@@ -35,6 +35,8 @@ export interface DuneWind {
   setGround(value: number): void;
   /** Plumes drawn this frame. */
   readonly count: number;
+  /** Current gust factor (~0.3 lull, ~0.7 typical, up to 1.8 gust; 0 when calm) at world (x, z), matching the GPU gust field. */
+  gustAt(x: number, z: number): number;
   /** Where the walker's feet are, every frame: lays a puff of dust each stride, carried off downwind (on loose sand, when there is wind). */
   step(x: number, y: number, z: number): void;
   /** Call after the terrain's heights change (updateField, a morph): the brinks are found again. */

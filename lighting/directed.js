@@ -208,6 +208,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const uNight = uniform(0), uMoonR = uniform(night.moonSize / 12);
   if (look !== 'none') {
     const gm = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    gm.userData.worldVelocity = 'zero';
     gm.outputNode = Fn(() => {
       const p = uv().sub(0.5).mul(2.0), r = length(p);
       const core = exp(r.mul(r).mul(-420.0)).mul(60.0);          // ~0.5 degree white-hot core
@@ -370,8 +371,8 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? darkAt() : isNight ? 1 : 0; },
     /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. (The kit refreshes its sky light as it goes; calling setHour every frame instead would rebuild it every frame.) */
     setDayMinutes(m) { rig.daylight.setRate(m); },
-    /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), and its strength, 0 calm to 1 strong and over. Does nothing on a kit without rig.setWind. */
-    setWind(direction, strength) { rig.setWind?.({ direction, strength }); },
+    /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), its strength (0 calm to 1 strong and over), and optional 0..1 gust pulse. Does nothing on a kit without rig.setWind. */
+    setWind(direction, strength, gust) { rig.setWind?.(gust === undefined ? { direction, strength } : { direction, strength, gust }); },
     /** True when this kit can raise a sandstorm (rig.setSandstorm). */
     canStorm: typeof rig.setSandstorm === 'function',
     /** 0 clear air to 1 a full sandstorm: the air thickens and turns tan, the sky loses its blue, the sun pales and dims. Does nothing on a kit without rig.setSandstorm. */

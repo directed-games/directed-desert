@@ -91,9 +91,9 @@ Rules for a kit: do not set `lightsNode` on the terrain material, do not merge t
 static shadow proxy (it is vertex-displaced, so a proxy would be flat), and leave the terrain's shadow
 flags alone (only the three nearest clipmap rings cast).
 
-## Night and heat haze (directed kit)
+## Night and heat haze
 
-`lighting/directed.js` lights the night with the kit's moon: cool moonlight, a dense star field (the kit's own, with more and larger stars), a galactic band and a moon disc. Tune it with `options.night` (see `NIGHT` in the file). By day it adds heat shimmer and a mirage strip near the horizon; `options.heatHaze` scales it (0 turns it off). The kit object also reports `night` (true while the moon is the light). The `basic` kit has neither.
+`lighting/directed.js` lights the night with the kit's moon: cool moonlight, a dense star field (the kit's own, with more and larger stars), a galactic band and a moon disc. Tune it with `options.night` (see `NIGHT` in the file). By day it adds heat shimmer and a mirage strip near the horizon; `options.heatHaze` scales it (0 turns it off) and `setHeatHaze(v)` toggles or scales it live without rebuilding the rig. `lighting/basic.js` also transitions smoothly through dusk/dawn into cool moonlight and a procedural starfield at night, and honours `options.shadowQuality` (`off` to `super-duper`). Both kits report `night` and `dark` (`0` day to `1` night).
 
 `options.volumetrics` (directed kit, default `true`) keeps the kit's volumetric fog and god rays, which give a low sun its warm glow; `false` turns both off for a cleaner, cheaper frame. The kit object reports the state as `volumetrics`. Changing it needs a new rig (dispose and create again), like `shadowQuality`.
 
