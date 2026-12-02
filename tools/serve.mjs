@@ -4,6 +4,7 @@ import { readFile, appendFile, mkdir } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 
 const execFileAsync = promisify(execFile);
 const root = resolve(import.meta.dirname, '..');
@@ -79,7 +80,7 @@ export function startServer(port = 0, { fallback = false } = {}) {
   });
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const requested = Number(process.argv[2] || process.env.PORT) || 8788;
   const { port } = await startServer(requested, { fallback: true });
   console.log(`Serving directed-desert at http://127.0.0.1:${port}/`);
