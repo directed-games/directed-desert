@@ -49,7 +49,12 @@ function getBarkArrays(barks) {
 }
 
 // Grows one plant at LOD 0 (hero), 1 (mid), or 2 (far silhouette), returning separate bark (FrontSide) and
-// leaf (DoubleSide) BufferGeometries built from the exact same deterministic seed so silhouettes match.
+// leaf (DoubleSide) BufferGeometries.
+// All three levels are the same plant. Every random number comes from one running sequence, so a level that
+// made fewer draws (fewer segments, a fork less, fewer leaves) would grow a different plant from the first
+// branch on, and a shrub or tree would change shape as the walker crossed its switch distance (it did, until
+// 2026-12-02). So every level makes the draws of level 0 in the order of level 0, and a coarser level only
+// leaves parts out, or puts fewer rings on the same path. Keep it so: no draw may depend on lod.
 function growPlant(seed, p, lod = 0) {
   let n = 0;
   const rnd = () => hash(++n, 77, seed);
@@ -87,11 +92,12 @@ function growPlant(seed, p, lod = 0) {
   const TILE = 0.7;
   const wraps = (r) => Math.max(1, Math.round((2 * Math.PI * r) / TILE));
 
-  const leaf = (c, dir, size) => {
+  const leaf = (c, dir, size, emit) => {
     a.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).cross(dir).normalize();
     b.crossVectors(a, dir).normalize().multiplyScalar(0.5).addScaledVector(dir, 0.9).normalize();
     const f = L.pos.length / 3, w = size * (0.16 + rnd() * 0.08), nrm = tmp.crossVectors(a, b).normalize();
     const k = 0.75 + rnd() * 0.5, fold = w * (0.35 + rnd() * 0.4), curl = size * (rnd() - 0.3) * 0.25;
+    if (!emit) return;
     if (lod === 0) {
       // Hero: 5-vertex pointed folded leaf blade (4 triangles).
       for (const [u, v, d, sh] of [[0, 0, 0, 0.78], [-1, 0.42, 0, 1], [1, 0.42, 0, 1], [0, 0.45, -fold, 0.86], [0, 1, curl, 1.12]]) {
@@ -112,48 +118,56 @@ function growPlant(seed, p, lod = 0) {
     }
   };
 
-  const grow = (start, dir, len, r, depth, hTop) => {
-    const segs = lod === 0 ? (depth > 0 ? 3 : 2) : (lod === 1 && depth > 0 ? 2 : 1);
+  // depth: the levels of forks still to come on the full plant; every draw goes by it. lv: the levels still
+  // to draw at this level of detail; under 0 the branch is left out and only its draws are made. chain: the
+  // branch starts no tube of its own but carries on the tube of the last drawn branch, which so follows its
+  // first twig at every fork down to the tip: a coarser plant reaches exactly as far as the full one.
+  const grow = (start, dir, len, r, depth, hTop, lv, chain = null) => {
+    const segs = depth > 0 ? 3 : 2, draw = lv >= 0;
+    const stand = draw && lv === 0 && depth > 0; // the last branch a coarser level draws: its first twig carries it on
     const c = start.clone(), d = dir.clone(), wr = wraps(r), vStep = (len / segs) / ((2 * Math.PI * r) / wr);
-    let prev = ring(c, d, r * rBoost, Math.min(1, c.y / hTop), 0, wr), endR = r * rBoost;
-    const fr = a.clone();
+    let prev = chain ? chain.prev : (draw ? ring(c, d, r * rBoost, Math.min(1, c.y / hTop), 0, wr) : 0), endR = r * rBoost;
+    const fr = chain ? chain.fr : a.clone();
     for (let s = 1; s <= segs; s++) {
       d.x += (rnd() - 0.5) * p.crook; d.y += (rnd() - 0.5) * p.crook - p.droop * 0.12; d.z += (rnd() - 0.5) * p.crook;
-      if (p.sweep && depth < maxDepth) { d.x += p.sweep[0] * 0.3; d.z += p.sweep[1] * 0.3; }
+      if (p.sweep && depth < p.depth) { d.x += p.sweep[0] * 0.3; d.z += p.sweep[1] * 0.3; }
       if (c.y < p.height * 0.25 && d.y < 0.05) d.y = 0.05 + Math.abs(d.y) * 0.5;
       d.normalize();
       c.addScaledVector(d, len / segs);
       endR = r * rBoost * (1 - (s / segs) * (depth > 0 ? 0.3 : 0.75));
+      // Rings: level 0 at every step; level 1 also at the first step of a branch whose forks it draws; else the end only.
+      if (!draw || (lod && s < segs && (lod === 2 || chain || stand || s > 1 || segs < 3))) continue;
       const cur = ring(c, d, endR, Math.min(1, c.y / hTop), s * vStep, wr, fr);
       fr.copy(a);
       tube(prev, cur); prev = cur;
     }
-    cap(prev, c, d, endR, Math.min(1, c.y / hTop), segs * vStep);
+    if (draw && !stand) cap(prev, c, d, endR, Math.min(1, c.y / hTop), segs * vStep);
     if (depth <= 0) {
       const keep = !p.leafSide || tmp.copy(c).setY(0).normalize().dot(side) > 1 - 2 * p.leafSide;
       const leafCnt = lod === 0 ? p.leaves : (lod === 1 ? Math.ceil(p.leaves * 0.35) : Math.min(3, Math.ceil(p.leaves * 0.18)));
-      for (let l = 0; keep && l < leafCnt; l++) {
+      for (let l = 0; keep && l < p.leaves; l++) {
         const at = tmp.copy(c).addScaledVector(d, -rnd() * len * 0.6).clone();
         if (p.clump) {
           const cm = lod === 2 ? p.clump * 1.9 : (lod === 1 ? p.clump * 1.35 : p.clump);
           at.x += (rnd() - 0.5) * cm; at.y += (rnd() - 0.5) * cm * 0.8; at.z += (rnd() - 0.5) * cm;
         }
-        leaf(at, p.clump ? new THREE.Vector3(rnd() - 0.5, rnd() - 0.2, rnd() - 0.5).normalize() : d, p.leafSize * (0.7 + rnd() * 0.6));
+        leaf(at, p.clump ? new THREE.Vector3(rnd() - 0.5, rnd() - 0.2, rnd() - 0.5).normalize() : d, p.leafSize * (0.7 + rnd() * 0.6), draw && l < leafCnt);
       }
       return;
     }
     const forks = Array.isArray(p.forks) ? p.forks[0] + Math.floor(rnd() * (p.forks[1] - p.forks[0] + 1)) : p.forks;
     const fUse = lod === 2 ? Math.min(forks, 2) : forks;
     const roll0 = rnd() * Math.PI * 2;
-    for (let f = 0; f < fUse; f++) {
+    for (let f = 0; f < forks; f++) {
       a.crossVectors(d, Math.abs(d.y) > 0.9 ? tmp.set(1, 0, 0) : up).normalize();
       b.crossVectors(d, a).normalize();
-      const roll = roll0 + (f / fUse) * Math.PI * 2 + (rnd() - 0.5) * 1.2, tilt = p.spread * (0.6 + rnd() * 0.8);
+      const roll = roll0 + (f / forks) * Math.PI * 2 + (rnd() - 0.5) * 1.2, tilt = p.spread * (0.6 + rnd() * 0.8);
       const nd = d.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(a, Math.sin(tilt) * Math.cos(roll)).addScaledVector(b, Math.sin(tilt) * Math.sin(roll)).normalize();
       const childR = r * 0.63 * (0.85 + rnd() * 0.3);
       // Tuck child branch base inside the capped parent fork so no seam or gap can ever show through.
       const joint = c.clone().addScaledVector(nd, -childR * rBoost * 0.75).addScaledVector(d, -endR * 0.25);
-      grow(joint, nd, len * (0.62 + rnd() * 0.2) * (lod === 2 ? 1.25 : 1), childR, depth - 1, hTop);
+      const on = stand ? f === 0 : draw && f < fUse;
+      grow(joint, nd, len * (0.62 + rnd() * 0.2), childR, depth - 1, hTop, on ? Math.max(lv - 1, 0) : -1, stand && on ? { prev, fr } : null);
     }
   };
 
@@ -175,24 +189,25 @@ function growPlant(seed, p, lod = 0) {
       }
       const topR = p.radius * rBoost * 0.55;
       cap(prev, c, dir, topR, Math.min(1, c.y / p.height), N * vStep);
+      if (lod) dir = at(1).sub(at(13 / 14)).normalize(); // the full plant's direction at the top, whatever N is: the forks hang on it
       const forks = Array.isArray(p.forks) ? p.forks[1] : p.forks;
       const fUse = lod === 2 ? Math.min(forks, 2) : forks;
-      for (let f = 0; f < fUse; f++) {
+      for (let f = 0; f < forks; f++) {
         const roll = rnd() * Math.PI * 2, tilt = p.spread * (0.6 + rnd() * 0.8);
         a.crossVectors(dir, up).normalize(); b.crossVectors(dir, a).normalize();
         const nd = dir.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(a, Math.sin(tilt) * Math.cos(roll)).addScaledVector(b, Math.sin(tilt) * Math.sin(roll)).normalize();
         const childR = p.radius * 0.5;
         const joint = c.clone().addScaledVector(nd, -childR * rBoost * 0.75).addScaledVector(dir, -topR * 0.25);
-        grow(joint, nd, p.height * (1 - tw.top) * (tw.reach ?? 1) * (0.8 + rnd() * 0.4), childR, Math.max(0, maxDepth - 1), p.height);
+        grow(joint, nd, p.height * (1 - tw.top) * (tw.reach ?? 1) * (0.8 + rnd() * 0.4), childR, Math.max(0, p.depth - 1), p.height, f < fUse ? Math.max(0, maxDepth - 1) : -1);
       }
     }
   } else {
-    const stemStep = lod === 2 && p.stems > 6 ? 2 : 1;
-    for (let s = 0; s < p.stems; s += stemStep) {
+    for (let s = 0; s < p.stems; s++) {
       const ang = (s / p.stems) * Math.PI * 2 + rnd() * 1.5, lean = p.stems > 1 ? p.lean * (0.5 + rnd()) : p.lean * rnd();
       const dir = new THREE.Vector3(Math.cos(ang) * Math.sin(lean), Math.cos(lean), Math.sin(ang) * Math.sin(lean));
       const off = p.stems > 1 ? p.radius * 2.5 : 0;
-      grow(new THREE.Vector3(Math.cos(ang) * off, -0.05 * p.height, Math.sin(ang) * off), dir, p.height * (0.45 + rnd() * 0.2) * (lod === 2 ? 1.15 : 1), p.radius * (0.8 + rnd() * 0.4), maxDepth, p.height);
+      // At level 2 a shrub of more than six stems shows every other one.
+      grow(new THREE.Vector3(Math.cos(ang) * off, -0.05 * p.height, Math.sin(ang) * off), dir, p.height * (0.45 + rnd() * 0.2), p.radius * (0.8 + rnd() * 0.4), p.depth, p.height, lod === 2 && p.stems > 6 && s % 2 ? -1 : maxDepth);
     }
   }
 
