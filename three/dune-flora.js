@@ -279,6 +279,8 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
 
   const mounds = mound && o.mounds && terrain.sandMounds ? terrain.sandMounds(3000, moundRatio) : null;
   if (mounds) group.add(mounds.mesh);
+  let skirtScale = Math.max(0, o.sandSkirts ?? 1);
+  if (mounds) mounds.mesh.visible = skirtScale > 0.01;
 
   const uSun = uniform(new THREE.Vector3(0.4, 0.8, 0.4).normalize()), uFrom = uniform(o.farShadowFrom || 0);
   let far = null;
@@ -426,7 +428,7 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
           if (leafFarM[v] && cLF[v] < leafFarM[v].instanceMatrix.count) leafFarM[v].setMatrixAt(cLF[v]++, m4);
         }
         if (far && far.visible && nf < o.max && dist > o.farShadowFrom * 0.7) far.geometry.attributes.inst.setXYZW(nf++, x, y + 0.03 + dist * 0.0004, z, habits[v].height * sc);
-        if (mounds && dist < 110) { const mr = d[k + 9] * fade; tmpN[0] = d[k + 11]; tmpN[1] = d[k + 12]; tmpN[2] = d[k + 13]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
+        if (mounds && skirtScale > 0.01 && dist < 110) { const mr = d[k + 9] * fade * skirtScale; tmpN[0] = d[k + 11]; tmpN[1] = d[k + 12]; tmpN[2] = d[k + 13]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
       }
     }
 
@@ -458,8 +460,14 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     lastX = NaN;
   }
 
+  function setSandSkirts(v) {
+    skirtScale = Math.max(0, v);
+    if (mounds) mounds.mesh.visible = skirtScale > 0.01;
+    lastX = NaN;
+  }
+
   return {
-    mesh: group, update, setShadowQuality,
+    mesh: group, update, setShadowQuality, setSandSkirts,
     get count() { return total; },
     setAmount(a) { o.amount = Math.max(0, a); tileCache.clear(); lastX = NaN; },
     setWind(v) { uWind.value = v; },

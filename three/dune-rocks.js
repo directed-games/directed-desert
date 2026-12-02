@@ -63,11 +63,14 @@ function buildRock(seed, detail) {
 const VARIANTS = 5;
 
 export function createDuneRocks({ terrain, options = {} }) {
-  const o = { amount: 1, radius: 140, spacing: 1.6, density: 0.5, cover: 0.45, maxSand: 0.12, seed: 1, max: 12000, color: 0x9a8672, albedo: null, mounds: true, sandFoot: 1, foot: 0.5, lod: 0.025, ...options };
+  const o = { amount: 1, radius: 140, spacing: 1.6, density: 0.5, cover: 0.45, maxSand: 0.12, seed: 1, max: 12000, color: 0x9a8672, albedo: null, mounds: true, sandFoot: 1, sandSkirts: 1, foot: 0.5, lod: 0.025, ...options };
   const uColor = uniform(new THREE.Color(o.color));
+  const uSandFoot = uniform(o.sandFoot * Math.min(1.2, Math.max(0, o.sandSkirts)));
 
   // Exact full-fidelity triplanar rock material across all LODs (no seam stretching, no noisy derivative bump).
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
+  // shadowSide: FrontSide renders the sun-facing top of each boulder into the shadow map instead of its curved
+  // underside, eliminating high-sun light-leak rims along the shadow-side base.
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0, shadowSide: THREE.FrontSide });
   mat.colorNode = Fn(() => {
     const upness = smoothstep(-0.2, 0.9, normalLocal.y);
     let base = vec3(uColor);
@@ -80,7 +83,7 @@ export function createDuneRocks({ terrain, options = {} }) {
     const sand = terrain.colors?.sand ? vec3(terrain.colors.sand) : vec3(0.79, 0.62, 0.42);
     const wob = sin(positionLocal.x.mul(9.0).add(positionLocal.z.mul(6.0))).mul(sin(positionLocal.z.mul(11.0).sub(positionLocal.x.mul(4.0)))).mul(0.05);
     const foot = float(1.0).sub(smoothstep(-0.07, 0.07, positionLocal.y.add(wob))).mul(0.8).add(smoothstep(0.8, 1.0, normalLocal.y).mul(0.18));
-    return mix(base.mul(mix(float(0.62), float(1.08), upness)), sand, foot.mul(o.sandFoot));
+    return mix(base.mul(mix(float(0.62), float(1.08), upness)), sand, foot.mul(uSandFoot).clamp(0.0, 1.0));
   })();
   if (terrain.shadowNode && terrain.applyDuneShadow) terrain.applyDuneShadow(mat, varying(terrain.shadowNode(positionWorld)));
 
@@ -121,6 +124,14 @@ export function createDuneRocks({ terrain, options = {} }) {
 
   const mounds = o.mounds && terrain.sandMounds ? terrain.sandMounds(4000, 0.13) : null;
   if (mounds) group.add(mounds.mesh);
+  let skirtScale = Math.max(0, o.sandSkirts);
+  function setSandSkirts(v) {
+    skirtScale = Math.max(0, v);
+    uSandFoot.value = o.sandFoot * Math.min(1.2, skirtScale);
+    if (mounds) mounds.mesh.visible = skirtScale > 0.01;
+    lastX = NaN;
+  }
+  if (mounds) mounds.mesh.visible = skirtScale > 0.01;
 
   const tileCells = Math.max(8, Math.round(32 / o.spacing)), tileWorld = tileCells * o.spacing;
   const tileCache = new Map(), MAX_TILES = 360;
@@ -221,7 +232,10 @@ export function createDuneRocks({ terrain, options = {} }) {
         if (cnts[b][v] >= m.instanceMatrix.count) continue;
         q.setFromEuler(e.set(d[k + 3], d[k + 4], d[k + 5]));
         m.setMatrixAt(cnts[b][v]++, m4.compose(p.set(x, y, z), q, s.setScalar(size)));
-        if (mounds && d[k + 8] > 0 && dist < 90) mounds.add(x + mounds.wind[0] * d[k + 8] * 0.55, z + mounds.wind[1] * d[k + 8] * 0.55, d[k + 8], d[k + 9]);
+        if (mounds && skirtScale > 0.01 && d[k + 8] > 0 && dist < 90) {
+          const mr = d[k + 8] * skirtScale;
+          mounds.add(x + mounds.wind[0] * mr * 0.55, z + mounds.wind[1] * mr * 0.55, mr, d[k + 9]);
+        }
       }
     }
 
@@ -233,7 +247,7 @@ export function createDuneRocks({ terrain, options = {} }) {
   }
 
   return {
-    mesh: group, update, setShadowQuality,
+    mesh: group, update, setShadowQuality, setSandSkirts,
     get count() { return total; },
     setColor(c) { uColor.value.set(c); },
     setAmount(a) { o.amount = Math.max(0, a); tileCache.clear(); lastX = NaN; },

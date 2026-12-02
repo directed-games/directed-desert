@@ -121,6 +121,13 @@ export function createDuneGrass({ terrain, options = {} }) {
 
   const mounds = o.mounds && terrain.sandMounds ? terrain.sandMounds(2500, 0.1) : null;
   if (mounds) group.add(mounds.mesh);
+  let skirtScale = Math.max(0, o.sandSkirts ?? 1);
+  if (mounds) mounds.mesh.visible = skirtScale > 0.01;
+  function setSandSkirts(v) {
+    skirtScale = Math.max(0, v);
+    if (mounds) mounds.mesh.visible = skirtScale > 0.01;
+    lastX = NaN;
+  }
 
   const minUp = Math.cos(o.maxSlope * Math.PI / 180);
   const tileCells = Math.max(4, Math.round(35 / o.spacing)), tileWorld = tileCells * o.spacing;
@@ -219,7 +226,7 @@ export function createDuneGrass({ terrain, options = {} }) {
         nrm.set(d[k + 3] * 0.5, 1, d[k + 5] * 0.5).normalize();
         q.setFromUnitVectors(up, nrm).multiply(yaw.setFromAxisAngle(up, d[k + 6]));
         m.setMatrixAt(cnts[bucket][v]++, m4.compose(p.set(x, y - 0.02, z), q, s.set(size, tall, size)));
-        if (mounds && size > 0.85 && dist < 45) { const mr = size * 0.32; tmpN[0] = d[k + 3]; tmpN[1] = d[k + 4]; tmpN[2] = d[k + 5]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
+        if (mounds && skirtScale > 0.01 && size > 0.85 && dist < 45) { const mr = size * 0.32 * skirtScale; tmpN[0] = d[k + 3]; tmpN[1] = d[k + 4]; tmpN[2] = d[k + 5]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
       }
     }
 
@@ -231,7 +238,7 @@ export function createDuneGrass({ terrain, options = {} }) {
   }
 
   return {
-    mesh: group, update, setShadowQuality,
+    mesh: group, update, setShadowQuality, setSandSkirts,
     get count() { return total; },
     setSun(dir) { uSun.value.copy(dir).normalize(); },
     refresh() { tileCache.clear(); lastX = NaN; },

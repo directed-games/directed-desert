@@ -85,6 +85,7 @@
   <div class="row"><span>Bushes</span><input id="bushAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
   <div class="row"><span>Trees</span><input id="treeAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
   <div class="row"><span>Grass</span><input id="plantAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
+  <div class="row"><span>Sand skirts: <b id="skirtOut">100%</b></span><input id="sandSkirt" type="range" min="0" max="1.2" step="0.05" value="1" /></div>
   <div class="row"><span>Shadows: <b id="shadowOut">Super</b></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /></div>
   <div class="row">
     <button id="rebake">Re-bake</button>
@@ -221,7 +222,7 @@ shadowEl.addEventListener('change', () => {
 
 // Capsule walker (radius 0.32 m, height 1.8 m)
 const player = new THREE.Group();
-const cap = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.16, 8, 16), new THREE.MeshStandardNodeMaterial({ color: 0x2a668a, roughness: 0.45, metalness: 0.1 }));
+const cap = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.16, 8, 16), new THREE.MeshStandardNodeMaterial({ color: 0x2a668a, roughness: 0.45, metalness: 0.1, shadowSide: THREE.FrontSide }));
 cap.position.y = 0.9;
 cap.castShadow = true;
 player.add(cap);
@@ -321,15 +322,16 @@ async function buildWorld() {
   if (terrain) { scene.remove(terrain.mesh); terrain.dispose(); }
   if (grass) { scene.remove(grass.mesh); grass.dispose(); grass = null; }
   terrain = next;
-  if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value) } }); scene.add(grass.mesh); }
+  const skirtVal = Number($('sandSkirt').value);
+  if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value), sandSkirts: skirtVal } }); scene.add(grass.mesh); }
   window.__DEMO_GRASS = grass;
   if (rocks) { scene.remove(rocks.mesh); rocks.dispose(); rocks = null; }
-  if (wantRocks) { rocks = createDuneRocks({ terrain, options: { seed, albedo: rockTex, amount: Number(params.get('rockamt') ?? $('rockAmt').value) } }); scene.add(rocks.mesh); }
+  if (wantRocks) { rocks = createDuneRocks({ terrain, options: { seed, albedo: rockTex, amount: Number(params.get('rockamt') ?? $('rockAmt').value), sandSkirts: skirtVal } }); scene.add(rocks.mesh); }
   window.__DEMO_ROCKS = rocks;
   for (const old of [bushes, trees]) if (old) { scene.remove(old.mesh); old.dispose(); }
   bushes = trees = null;
-  if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value) } }); scene.add(bushes.mesh); }
-  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); scene.add(trees.mesh); }
+  if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value), sandSkirts: skirtVal } }); scene.add(bushes.mesh); }
+  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), sandSkirts: skirtVal, farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); scene.add(trees.mesh); }
   applyObjectShadows();
   window.__DEMO_FLORA = { bushes, trees };
   if (prints) { scene.remove(prints.mesh); prints.dispose(); }
@@ -400,6 +402,18 @@ for (const [id, key, get] of [['bushAmt', 'bushamt', () => bushes], ['treeAmt', 
   if (params.has(key)) el.value = params.get(key);
   el.addEventListener('input', () => get()?.setAmount(Number(el.value)));
 }
+const skirtEl = $('sandSkirt'), skirtOut = $('skirtOut');
+if (params.has('skirts')) skirtEl.value = String(Math.max(0, Math.min(1.2, Number(params.get('skirts')))));
+const showSkirt = () => { skirtOut.textContent = `${Math.round(Number(skirtEl.value) * 100)}%`; };
+showSkirt();
+skirtEl.addEventListener('input', () => {
+  const v = Number(skirtEl.value);
+  showSkirt();
+  rocks?.setSandSkirts?.(v);
+  bushes?.setSandSkirts?.(v);
+  trees?.setSandSkirts?.(v);
+  grass?.setSandSkirts?.(v);
+});
 // Footprints on/off: the old pits in the sand and the fresh prints the walker leaves (prints=0 starts off).
 let printsOn = params.get('prints') !== '0';
 const printsBtn = $('prints');

@@ -45,6 +45,7 @@ export interface DuneGrass {
   setAmount(amount: number): void;
   setWind(strength: number): void;
   setShadowQuality(opts?: { enabled?: boolean; maxDist?: number }): void;
+  setSandSkirts(scale: number): void;
   dispose(): void;
 }
 

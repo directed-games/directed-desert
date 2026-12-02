@@ -18,6 +18,8 @@ export interface DuneFloraOptions {
   maxSand?: number;
   /** Bushes: a hummock of sand under each shrub (default true). */
   mounds?: boolean;
+  /** Scale of wind-blown sand skirts around bushes/trees, 0..1.2 (default 1). */
+  sandSkirts?: number;
   /** Trees: distance in metres from which a soft ground shadow stands in for the shadow map (default 280; 0 off). Match it to your shadow distance. */
   farShadowFrom?: number;
   /** Bushes only: steepest ground they grow on, degrees. */
@@ -49,6 +51,7 @@ export interface DuneFlora {
   setWind(strength: number): void;
   setColors(colors: { bark?: THREE.ColorRepresentation; leaf?: THREE.ColorRepresentation }): void;
   setShadowQuality(opts?: { enabled?: boolean; maxDist?: number; lod0Leaves?: boolean; farShadowFrom?: number | null }): void;
+  setSandSkirts(scale: number): void;
   refresh(): void;
   dispose(): void;
 }

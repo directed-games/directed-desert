@@ -18,6 +18,8 @@ export interface DuneRocksOptions {
   mounds?: boolean;
   /** How far sand colour rides up a stone's foot, 0..1 (default 1). */
   sandFoot?: number;
+  /** Scale of wind-blown sand skirts banked around stones, 0..1.2 (default 1). */
+  sandSkirts?: number;
   /** Share of lattice cells along the foot of the dunes that hold a stone, outside the rock fields (default 0.5). */
   foot?: number;
   seed?: number;
@@ -35,6 +37,7 @@ export interface DuneRocks {
   setColor(color: THREE.ColorRepresentation): void;
   setAmount(amount: number): void;
   setShadowQuality(opts?: { enabled?: boolean; maxDist?: number; minSize?: number }): void;
+  setSandSkirts(scale: number): void;
   refresh(): void;
   dispose(): void;
 }
