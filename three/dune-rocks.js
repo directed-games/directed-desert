@@ -182,15 +182,17 @@ export function createDuneRocks({ terrain, options = {} }) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), e = new THREE.Euler();
   const frustum = new THREE.Frustum(), pvMat = new THREE.Matrix4(), camDir = new THREE.Vector3(), lastDir = new THREE.Vector3(0, 0, 0);
   const testSphere = new THREE.Sphere();
-  let lastX = NaN, lastZ = NaN, total = 0, pendingTiles = false;
+  let lastX = NaN, lastZ = NaN, lastFov = NaN, total = 0, pendingTiles = false;
+  const REF_TAN = Math.tan(THREE.MathUtils.degToRad(32.5));
 
   function update(camera) {
     camera.getWorldDirection(camDir);
+    const fovScale = Math.max(0.12, Math.min(1.5, Math.tan(THREE.MathUtils.degToRad((camera.fov || 65) * 0.5)) / REF_TAN));
     const moved = Math.hypot(camera.position.x - lastX, camera.position.z - lastZ);
-    const turned = camDir.dot(lastDir) < 0.992;
+    const turned = camDir.dot(lastDir) < 0.992 || Math.abs(fovScale - lastFov) > 0.02;
     if (!pendingTiles && moved < 2.5 && !turned) return;
     const cold = tileCache.size === 0 || Number.isNaN(lastX) || moved > o.radius * 0.6;
-    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir);
+    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir); lastFov = fovScale;
 
     pvMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(pvMat);
@@ -223,10 +225,11 @@ export function createDuneRocks({ terrain, options = {} }) {
         const dist = Math.hypot(x - camX, z - camZ);
         if (dist > rMax * Math.min(1, 0.25 + size * 1.6)) continue;
         const v = d[k + 7];
+        const effDist = dist * fovScale;
         const casts = shEnabled && dist < shMaxDist && size >= shMinSize;
         let b;
-        if (size > dist * o.lod) b = 0;
-        else if (size > dist * 0.011) b = casts ? 1 : 2;
+        if (size > effDist * o.lod) b = 0;
+        else if (size > effDist * 0.011) b = casts ? 1 : 2;
         else b = casts ? 3 : 4;
         const m = buckets[b][v];
         if (cnts[b][v] >= m.instanceMatrix.count) continue;

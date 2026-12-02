@@ -176,15 +176,17 @@ export function createDuneGrass({ terrain, options = {} }) {
   const up = new THREE.Vector3(0, 1, 0), nrm = new THREE.Vector3(), yaw = new THREE.Quaternion();
   const frustum = new THREE.Frustum(), pvMat = new THREE.Matrix4(), camDir = new THREE.Vector3(), lastDir = new THREE.Vector3(0, 0, 0);
   const testSphere = new THREE.Sphere();
-  let lastX = NaN, lastZ = NaN, total = 0, pendingTiles = false;
+  let lastX = NaN, lastZ = NaN, lastFov = NaN, total = 0, pendingTiles = false;
+  const REF_TAN = Math.tan(THREE.MathUtils.degToRad(32.5));
 
   function update(camera) {
     camera.getWorldDirection(camDir);
+    const fovScale = Math.max(0.12, Math.min(1.5, Math.tan(THREE.MathUtils.degToRad((camera.fov || 65) * 0.5)) / REF_TAN));
     const moved = Math.hypot(camera.position.x - lastX, camera.position.z - lastZ);
-    const turned = camDir.dot(lastDir) < 0.992;
+    const turned = camDir.dot(lastDir) < 0.992 || Math.abs(fovScale - lastFov) > 0.02;
     if (!pendingTiles && moved < 2.5 && !turned) return;
     const cold = tileCache.size === 0 || Number.isNaN(lastX) || moved > o.radius * 0.6;
-    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir);
+    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir); lastFov = fovScale;
 
     pvMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(pvMat);
@@ -220,7 +222,8 @@ export function createDuneGrass({ terrain, options = {} }) {
         const fade = 1 - Math.min(1, Math.max(0, (dist - rFade0) * rFadeInv));
         if (fade < 0.08) continue;
         const size = d[k + 7] * fade, tall = size * d[k + 8], v = d[k + 9];
-        const bucket = dist < 18 ? 0 : (dist < 58 ? (shEnabled && dist < curShadowDist ? 1 : 2) : 3);
+        const effDist = dist * fovScale;
+        const bucket = effDist < 18 ? 0 : (effDist < 58 ? (shEnabled && dist < curShadowDist ? 1 : 2) : 3);
         const m = lodM[bucket][v];
         if (cnts[bucket][v] >= m.instanceMatrix.count) continue;
         nrm.set(d[k + 3] * 0.5, 1, d[k + 5] * 0.5).normalize();

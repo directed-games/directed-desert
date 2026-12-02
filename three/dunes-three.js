@@ -456,7 +456,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   const bakeHorizon = () => {
     if (!canHoriz) return;
     const s = uSun.value;
-    if (!horizDirty && lastHorizSun.dot(s) > 0.99998) return;
+    if (!horizDirty && lastHorizSun.distanceToSquared(s) < 1e-12) return;
     lastHorizSun.copy(s);
     horizDirty = false;
     const hl = Math.max(Math.hypot(s.x, s.z), 1e-3);
@@ -935,27 +935,35 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     const soft = max(viewD.sub(250.0), 0.0).mul(uShadowSoften).add(1.0);
     const occ = float(0).toVar();
     if (canHoriz) {
-      const tap = texture(horizA, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0);
-      const distM = tap.y.mul(uMacroCell);
-      occ.assign(tap.x.sub(tap.z.add(uMacroCell.mul(0.35))).div(distM.mul(0.007).add(0.14).mul(soft)));
+      // Two taps half a macro cell perpendicular to the sun direction smooth the grid staircase along
+      // diagonal dune brinks at low sun (matching the baseline's cross-ray dual taps without a loop).
+      const perp = vec2(uHDir.y.negate(), uHDir.x).mul(uMacroCell.mul(0.5));
+      const tapA = texture(horizA, uvOf(xz.add(perp), uMacroOrig, uMacroCell, macro.N)).level(0.0);
+      const tapB = texture(horizA, uvOf(xz.sub(perp), uMacroOrig, uMacroCell, macro.N)).level(0.0);
+      const occAt = (tp) => clamp(tp.x.sub(tp.z.add(uMacroCell.mul(0.35))).div(tp.y.mul(uMacroCell).mul(0.007).add(0.14).mul(soft)), 0.0, 1.0);
+      occ.assign(occAt(tapA).add(occAt(tapB)).mul(0.5));
       if (detailMTex) {
         const gainHere = texture(macroMTex, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0).y.mul(uDetailGain);
-        If(viewD.lessThan(2600.0).and(gainHere.greaterThan(0.01)), () => {
+        If(viewD.lessThan(12000.0).and(gainHere.greaterThan(0.01)), () => {
           const hl = max(length(uSun.xz), 1e-3), dir = uSun.xz.div(hl), rise = uSun.y.div(hl);
           const dither = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
+          const m0 = texture(horizA, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
           const d0 = texture(detailMTex, uvOf(xz, uDetailOrig, uDetailCell, detail.N)).level(0.0).x.mul(uDetailRng).add(uDetailMin);
-          const h0 = tap.z.add(gainHere.mul(d0));
+          const h0 = m0.add(gainHere.mul(d0));
+          const dPerp = vec2(dir.y.negate(), dir.x).mul(uDetailCell.mul(0.5));
           const near = float(0).toVar(), t = float(0.75).mul(pow(float(1.82), dither)).toVar();
           Loop(8, () => {
             const q = xz.add(dir.mul(t));
             const mQ = texture(horizA, uvOf(q, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
             const gQ = texture(macroMTex, uvOf(q, uMacroOrig, uMacroCell, macro.N)).level(0.0).y.mul(uDetailGain);
-            const dQ = texture(detailMTex, uvOf(q, uDetailOrig, uDetailCell, detail.N)).level(0.0).x.mul(uDetailRng).add(uDetailMin);
+            const dQa = texture(detailMTex, uvOf(q.add(dPerp), uDetailOrig, uDetailCell, detail.N)).level(0.0).x;
+            const dQb = texture(detailMTex, uvOf(q.sub(dPerp), uDetailOrig, uDetailCell, detail.N)).level(0.0).x;
+            const dQ = dQa.add(dQb).mul(0.5).mul(uDetailRng).add(uDetailMin);
             const hs = mQ.add(gQ.mul(dQ));
             near.assign(max(near, hs.sub(h0.add(0.25).add(rise.mul(t))).div(t.mul(0.07).add(0.35).mul(soft))));
             t.mulAssign(1.82);
           });
-          occ.assign(max(occ, near.mul(float(1.0).sub(smoothstep(1200.0, 2600.0, viewD)))));
+          occ.assign(max(occ, near.mul(float(1.0).sub(smoothstep(5000.0, 12000.0, viewD)))));
         });
       }
     } else {

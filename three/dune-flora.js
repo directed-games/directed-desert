@@ -376,15 +376,17 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), e = new THREE.Euler();
   const frustum = new THREE.Frustum(), pvMat = new THREE.Matrix4(), camDir = new THREE.Vector3(), lastDir = new THREE.Vector3(0, 0, 0);
   const testSphere = new THREE.Sphere();
-  let lastX = NaN, lastZ = NaN, total = 0, pendingTiles = false;
+  let lastX = NaN, lastZ = NaN, lastFov = NaN, total = 0, pendingTiles = false;
+  const REF_TAN = Math.tan(THREE.MathUtils.degToRad(32.5)); // reference 65 deg vertical FOV
 
   function update(camera) {
     camera.getWorldDirection(camDir);
+    const fovScale = Math.max(0.12, Math.min(1.5, Math.tan(THREE.MathUtils.degToRad((camera.fov || 65) * 0.5)) / REF_TAN));
     const moved = Math.hypot(camera.position.x - lastX, camera.position.z - lastZ);
-    const turned = camDir.dot(lastDir) < 0.992;
+    const turned = camDir.dot(lastDir) < 0.992 || Math.abs(fovScale - lastFov) > 0.02;
     if (!pendingTiles && moved < Math.max(2.5, o.spacing * 0.75) && !turned) return;
     const cold = tileCache.size === 0 || Number.isNaN(lastX) || moved > o.radius * 0.6;
-    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir);
+    lastX = camera.position.x; lastZ = camera.position.z; lastDir.copy(camDir); lastFov = fovScale;
 
     pvMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(pvMat);
@@ -431,10 +433,11 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
         const sc = d[k + 6] * fade, sy = sc * d[k + 7], v = d[k + 8];
         q.setFromEuler(e.set(d[k + 3], d[k + 4], d[k + 5]));
         m4.compose(p.set(x, y - sink * sc, z), q, s.set(sc, sy, sc));
-        if (dist < lodDist[0]) {
+        const effDist = dist * fovScale;
+        if (effDist < lodDist[0]) {
           if (barkM[0][v] && cB[0][v] < barkM[0][v].instanceMatrix.count) barkM[0][v].setMatrixAt(cB[0][v]++, m4);
           if (leafM[0][v] && cL[0][v] < leafM[0][v].instanceMatrix.count) leafM[0][v].setMatrixAt(cL[0][v]++, m4);
-        } else if (dist < lodDist[1]) {
+        } else if (effDist < lodDist[1]) {
           if (barkM[1][v] && cB[1][v] < barkM[1][v].instanceMatrix.count) barkM[1][v].setMatrixAt(cB[1][v]++, m4);
           if (leafM[1][v] && cL[1][v] < leafM[1][v].instanceMatrix.count) leafM[1][v].setMatrixAt(cL[1][v]++, m4);
         } else if (dist < curShadowDist) {
@@ -517,7 +520,7 @@ export function createDuneBushes({ terrain, options = {} }) {
   ];
   const api = scatter({
     terrain, o, habits, sink: 0.03,
-    lodDist: [18, 52], shadowDist: 130, tileSize: 48,
+    lodDist: [38, 90], shadowDist: 130, tileSize: 48,
     mound: (h, sc) => Math.max(0.3, h.height * sc * (0.42 + h.spread * 0.4)),
     size: (r) => 0.6 + r * r * 1.3,
     accept: (x, z, _h, tmpN, tmpM) => {
