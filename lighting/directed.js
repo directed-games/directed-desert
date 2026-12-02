@@ -371,7 +371,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     get dark() { const u = rig.sky.uniforms; return look !== 'none' && u && u.stars ? darkAt() : isNight ? 1 : 0; },
     /** Runs the day by itself: minutes of real time for 24 hours, 0 to stop. (The kit refreshes its sky light as it goes; calling setHour every frame instead would rebuild it every frame.) */
     setDayMinutes(m) { rig.daylight.setRate(m); },
-    /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), its strength (0 calm to 1 strong and over), and optional 0..1 gust pulse. Does nothing on a kit without rig.setWind. */
+    /** One wind for the kit's own dust and haze: degrees, the way it blows toward (as the terrain's windDir), its strength (0 calm to 1 strong and over), and optional gust multiplier centred on 1. Does nothing on a kit without rig.setWind. */
     setWind(direction, strength, gust) { rig.setWind?.(gust === undefined ? { direction, strength } : { direction, strength, gust }); },
     /** True when this kit can raise a sandstorm (rig.setSandstorm). */
     canStorm: typeof rig.setSandstorm === 'function',

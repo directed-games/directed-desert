@@ -647,14 +647,16 @@ renderer.setAnimationLoop(() => {
   trees?.update(camera);
   horizon?.update(camera);
   wind?.update(camera);
-  // Unified gusts: modulate plant sway and the lighting kit's wind pulse from the same gust front sweeping the camera.
+  // Unified gusts: pulse plant sway (centred at 1.0 for typical g=0.7, capped at the gale limit) and the lighting
+  // kit's dust/haze gust multiplier (centred on 1.0, matching directed-lighting's ctx.wind.gust) from the same front.
   const windVal = Number(windEl.value);
   if (wind && windVal > 0.02) {
-    const g = wind.gustAt(target.x, target.z), sway = (Math.min(windVal, 1.8) / WIND0) * (0.55 + 0.65 * Math.min(1.8, Math.max(0.3, g)));
+    const g = wind.gustAt(target.x, target.z), baseSway = Math.min(windVal, 1.8) / WIND0;
+    const sway = Math.min(1.8 / WIND0, baseSway * (0.72 + 0.4 * Math.min(1.6, Math.max(0.3, g))));
     grass?.setWind?.(sway);
     bushes?.setWind?.(sway);
     trees?.setWind?.(0.4 * sway);
-    lighting.setWind?.(terrain?.windDir ?? 70, Math.min(windVal, 2), Math.min(1, Math.max(0, (g - 0.3) / 1.5)));
+    lighting.setWind?.(terrain?.windDir ?? 70, Math.min(windVal, 2), Math.min(1.6, Math.max(0.45, g / 0.7)));
   }
   lighting.update(dt, target);
   if (dayMinutes > 0 && showHud && now - hourShown > 250) { hourShown = now; hourEl.value = lighting.hour; showHour(); }

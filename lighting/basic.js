@@ -137,29 +137,33 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const centre = new THREE.Vector3();
   let hour = 16, rate = 0, isNight = false, dark = 0;
 
-  // Simple arc: sunrise 6, sunset 18, rising in -X/+Z and setting in +X/-Z; switches to cool moonlight + stars at night.
+  // Simple arc: sunrise 6, sunset 18, rising in -X/+Z and setting in +X/-Z; sun fades to 0 before 18:18 / 05:42
+  // so switching the single DirectionalLight to MOON_DIR happens at zero intensity (no 1-frame shadow jump),
+  // while hemisphere twilight fill bridges the brief dusk/dawn crossover.
   function setHour(h) {
     hour = ((h % 24) + 24) % 24;
     dark = hour < 12 ? 1 - sm(4.9, 6.1, hour) : sm(17.7, 19.0, hour);
-    const tw = hour < 12 ? sm(4.8, 5.7, hour) * (1 - sm(6.0, 7.0, hour)) : sm(17.0, 18.0, hour) * (1 - sm(18.3, 19.2, hour));
+    const tw = hour < 12 ? sm(4.7, 5.7, hour) * (1 - sm(5.9, 6.9, hour)) : sm(17.1, 18.2, hour) * (1 - sm(18.4, 19.4, hour));
     isNight = hour < 5.7 || hour >= 18.3;
     if (isNight) {
       sunDirection.copy(MOON_DIR);
       sun.color.copy(MOON_COL);
-      sun.intensity = 0.65 + 0.45 * dark;
+      const moonFade = hour < 12 ? 1 - sm(5.15, 5.7, hour) : sm(18.3, 18.85, hour);
+      sun.intensity = 1.1 * moonFade;
     } else {
       const a = Math.min(0.98, Math.max(0.02, (hour - 6) / 12)) * Math.PI;
       const along = -Math.cos(a), elev = Math.sin(a);
       sunDirection.set(along * 0.827 + 0.17, elev * 0.9, along * -0.561 + 0.25).normalize();
       sun.color.copy(SUN_DAY).lerp(SUN_LOW, 1 - sm(0.05, 0.35, sunDirection.y));
-      sun.intensity = 0.7 + 2.1 * sm(0.02, 0.28, sunDirection.y);
+      const sunFade = hour < 12 ? sm(5.7, 6.25, hour) : 1 - sm(17.75, 18.3, hour);
+      sun.intensity = (0.7 + 2.1 * sm(0.02, 0.28, sunDirection.y)) * sunFade;
     }
     sunColor.copy(sun.color).multiplyScalar(sun.intensity);
     skyCol.copy(SKY_DAY).lerp(SKY_DUSK, tw * 0.85).lerp(SKY_NIGHT, dark);
     scene.fog.color.copy(skyCol);
     fill.color.copy(FILL_SKY_DAY).lerp(FILL_SKY_NIGHT, dark);
     fill.groundColor.copy(FILL_GND_DAY).lerp(FILL_GND_NIGHT, dark);
-    fill.intensity = 0.85 * (1 - 0.62 * dark) + 0.25 * tw;
+    fill.intensity = 0.85 * (1 - 0.62 * dark) + 0.45 * tw;
     stars.material.opacity = dark * dark;
     stars.visible = dark > 0.02;
   }

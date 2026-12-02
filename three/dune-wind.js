@@ -15,7 +15,7 @@
 // wind: the same place always has the same plume. Nothing is computed on the GPU but the drawing.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, select, vec2, vec3, vec4, float, attribute, uniform, varying, positionLocal, positionWorld, positionView,
+  Fn, If, select, vec2, vec3, vec4, float, uint, attribute, uniform, varying, positionLocal, positionWorld, positionView,
   cameraPosition, cameraWorldMatrix, normalize, cross, dot, length, max, min, mix, clamp, smoothstep, floor, fract, sin,
   exp, pow, sqrt, mod, abs, sign, dFdx, dFdy, uv,
 } from 'three/tsl';
@@ -106,8 +106,13 @@ export function createDuneWind({ terrain, options = {} }) {
 
   const uStrength = uniform(o.strength), uDensity = uniform(o.density), uSun = uniform(new THREE.Vector3(0.4, 0.8, 0.4).normalize()), uSunCol = uniform(new THREE.Color(3, 3, 3));
   const W = vec3(wx, 0, wz), P = vec3(-wz, 0, wx);
-  // Value noise that repeats every 256 cells, so what scrolls through it can be wrapped and stay exact for hours.
-  const h2 = (p) => fract(sin(dot(mod(p.add(16384.0), 256.0), vec2(127.1, 311.7))).mul(43758.5453));
+  // Exact 32-bit unsigned integer hash repeating every 256 cells so GPU (u32) and CPU (Math.imul) match bit-for-bit.
+  const h2 = (p) => {
+    const ix = uint(mod(p.x.add(16384.0), 256.0)), iy = uint(mod(p.y.add(16384.0), 256.0));
+    const h0 = ix.mul(uint(374761393)).bitXor(iy.mul(uint(668265263)));
+    const h1 = h0.bitXor(h0.shiftRight(uint(13))).mul(uint(1274126177));
+    return float(h1.bitXor(h1.shiftRight(uint(16)))).div(4294967296.0);
+  };
   const vn = (p) => { const i = floor(p), f = fract(p), s = f.mul(f).mul(f.mul(-2.0).add(3.0)); return mix(mix(h2(i), h2(i.add(vec2(1, 0))), s.x), mix(h2(i.add(vec2(0, 1))), h2(i.add(vec2(1, 1))), s.x), s.y); };
   // How far the wind has carried things, kept on the CPU and wrapped where every pattern repeats: metres for the
   // threads, cells for the two sizes of gust. (Time x speed in the shader would jump when the strength changes.)
@@ -115,9 +120,8 @@ export function createDuneWind({ terrain, options = {} }) {
   // Gusts: patches of stronger wind some tens of metres across, carried downwind at the wind's speed (ua, ca:
   // metres downwind and across). About 0.3 in a lull, 0.7 most of the time, up to 1.8.
   const gustAt = (ua, ca) => { const g = vn(vec2(ua.div(120.0).sub(uPh.y), ca.div(70.0))).mul(0.65).add(vn(vec2(ua.div(31.0).sub(uPh.z), ca.div(23.0).add(40.0))).mul(0.35)); return g.mul(g).mul(1.5).add(0.3); };
-  // CPU mirror of gustAt(ua, ca) so plants and the lighting kit pulse in lockstep with the spindrift gust fronts.
-  const h2Cpu = (x, y) => { const mx = (((x + 16384) % 256) + 256) % 256, my = (((y + 16384) % 256) + 256) % 256, s = Math.sin(mx * 127.1 + my * 311.7) * 43758.5453; return s - Math.floor(s); };
-  const vnCpu = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), a = h2Cpu(ix, iy), b = h2Cpu(ix + 1, iy), c = h2Cpu(ix, iy + 1), d = h2Cpu(ix + 1, iy + 1); return a + (b - a) * sx + (c - a + (a - b - c + d) * sx) * sy; };
+  // CPU mirror of gustAt(ua, ca) using the exact same 32-bit integer hash so plants and the kit match the crests.
+  const vnCpu = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), a = hash(ix & 255, iy & 255), b = hash((ix + 1) & 255, iy & 255), c = hash(ix & 255, (iy + 1) & 255), d = hash((ix + 1) & 255, (iy + 1) & 255); return a + (b - a) * sx + (c - a + (a - b - c + d) * sx) * sy; };
   function gustAtWorld(x, z) {
     if (o.strength <= 0.02) return 0;
     const ua = x * wx + z * wz, ca = z * wx - x * wz, ph = uPh.value;
@@ -160,20 +164,16 @@ export function createDuneWind({ terrain, options = {} }) {
     const near = float(1.0).sub(smoothstep(o.radius * 0.72, o.radius, dist)), fade = mix(near, float(1.0).sub(near).mul(float(1.0).sub(smoothstep(o.farRadius * 0.75, o.farRadius, dist))), far);
     const len = pow(I.w, 0.55).mul(1.5).mul(uStrength.add(0.45)).mul(power.mul(0.4).add(0.6));
     const zlo = len.mul(ZLO).sub(ZPAD), zhi = len.mul(ZHI).add(ZPAD);
-    // The eye in the plume's frame: when the camera walks inside (or within 0.4 m of) a plume box, reflecting
-    // positionLocal.y reverses triangle winding so FrontSide culling automatically draws the box's back faces
-    // instead of its near-clipped front faces, letting the sand veil stream right past the eye.
+    // The eye in the plume's frame: a box has no near faces from inside, so the plume fades as the eye comes up to it.
     const rel = cameraPosition.sub(I.xyz), ey = dot(rel.xz, P.xz), ex = dot(rel.xz, W.xz).sub(lean.mul(ey));
     const out = vec3(max(max(ex.negate(), ex.sub(len)), 0.0), max(abs(ey).sub(wide), 0.0), max(max(zlo.sub(rel.y), rel.y.sub(zhi)), 0.0));
-    const outD = length(out), inside = outD.lessThan(0.4);
     // Where a crest runs nearly with the wind, the wind does not blow over it: no plume.
-    const live = power.mul(fade).mul(tall.mul(0.7).add(0.3)).mul(float(1.0).sub(smoothstep(0.9, 1.5, abs(lean)))).mul(mix(float(0.85), float(1.0), smoothstep(0.0, 1.5, outD)));
+    const live = power.mul(fade).mul(tall.mul(0.7).add(0.3)).mul(float(1.0).sub(smoothstep(0.9, 1.5, abs(lean)))).mul(smoothstep(0.0, len.mul(0.1).add(0.6), length(out)));
     vRel.assign(rel);
     vPar.assign(vec4(len, wide, J.z, live));
     const core = I.xyz.add(W.mul(len.mul(0.3))).add(vec3(0, 0.3, 0));
     vAux.assign(vec3(terrain.shadowNode ? terrain.shadowNode(core) : 1.0, lean, wide.div(1.2)));
-    const ly = select(inside, positionLocal.y.negate(), positionLocal.y);
-    const y = ly.mul(-2.0).mul(wide), x = positionLocal.x.add(0.5).mul(len).add(lean.mul(y));
+    const y = positionLocal.y.mul(-2.0).mul(wide), x = positionLocal.x.add(0.5).mul(len).add(lean.mul(y));
     return I.xyz.add(W.mul(x).add(P.mul(y)).add(vec3(0, 1, 0).mul(mix(zlo, zhi, positionLocal.z.add(0.5)))).mul(smoothstep(0.0, 0.02, live)));
   })();
 
@@ -253,7 +253,7 @@ export function createDuneWind({ terrain, options = {} }) {
           // lee of a tall ridge before spending the streamer noise taps.
           let pwUse = pw;
           if (terrain.sampleHeightNode) {
-            const h0 = positionWorld.y;
+            const h0 = terrain.sampleHeightNode(positionWorld.xz);
             let sh = float(0.0);
             for (const dUp of [18.0, 52.0, 120.0]) {
               sh = max(sh, terrain.sampleHeightNode(positionWorld.xz.sub(W.xz.mul(dUp))).sub(h0).div(dUp));
