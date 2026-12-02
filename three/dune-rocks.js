@@ -1,10 +1,10 @@
-// Rocks for a dune terrain: 3-tier LOD instanced stones scattered around the camera on the bare floor between
-// the dunes with cached spatial tiles, frustum culling, pebble shadow culling, and single-pass dune shadows.
-// Placement is a pure function of world position and seed. No assets: shapes are built in code.
+// Rocks for a dune terrain: instanced stones scattered around the camera on the bare floor between the dunes,
+// with full-detail hero boulders (detail 5), smooth intermediate LODs, cached spatial tiles, frustum culling,
+// configurable shadow quality, and single-pass dune shadows. Placement is a pure function of world position & seed.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, vec3, float, mix, positionLocal, positionWorld, positionView, normalLocal, texture, abs, pow, smoothstep, uniform,
-  sin, varying, dFdx, dFdy, dot, cross, sign, clamp, normalize, transformNormalToView,
+  Fn, vec3, float, mix, positionLocal, positionWorld, normalLocal, texture, abs, pow, smoothstep, uniform,
+  sin, varying,
 } from 'three/tsl';
 
 function hash(x, z, s) {
@@ -28,7 +28,7 @@ function patch(x, z, s) {
 }
 
 // Welded icosphere deformed by 4 noise octaves and 3 soft joint planes.
-// detail 3 = 1280 tris (hero boulders, 16x lighter than detail 5's 20480), detail 2 = 320 tris, detail 1 = 80 tris.
+// detail 5 = 20480 tris (exact hero fidelity), detail 3 = 1280 tris (midground), detail 2 = 320 tris (far/pebbles).
 function buildRock(seed, detail) {
   const src = new THREE.IcosahedronGeometry(0.5, detail).attributes.position, ids = new Map(), verts = [], index = [];
   for (let i = 0; i < src.count; i++) {
@@ -63,73 +63,60 @@ function buildRock(seed, detail) {
 const VARIANTS = 5;
 
 export function createDuneRocks({ terrain, options = {} }) {
-  const o = { amount: 1, radius: 140, spacing: 1.6, density: 0.5, cover: 0.45, maxSand: 0.12, seed: 1, max: 12000, color: 0x9a8672, albedo: null, mounds: true, sandFoot: 1, foot: 0.5, lod: 0.03, ...options };
+  const o = { amount: 1, radius: 140, spacing: 1.6, density: 0.5, cover: 0.45, maxSand: 0.12, seed: 1, max: 12000, color: 0x9a8672, albedo: null, mounds: true, sandFoot: 1, foot: 0.5, lod: 0.025, ...options };
   const uColor = uniform(new THREE.Color(o.color));
 
-  const makeMat = (triplanar) => {
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
-    mat.colorNode = Fn(() => {
-      const upness = smoothstep(-0.2, 0.9, normalLocal.y);
-      let base = vec3(uColor);
-      if (o.albedo) {
-        const p = positionLocal.mul(1.1);
-        let samp;
-        if (triplanar) {
-          const w = pow(abs(normalLocal), vec3(4.0)), ws = w.x.add(w.y).add(w.z);
-          samp = texture(o.albedo, p.zy).rgb.mul(w.x).add(texture(o.albedo, p.xz).rgb.mul(w.y)).add(texture(o.albedo, p.xy).rgb.mul(w.z)).div(ws);
-        } else {
-          // Single-tap projection for distant/small pebbles (3x fewer rock texture fetches).
-          samp = texture(o.albedo, p.xz.add(p.y.mul(0.5))).rgb;
-        }
-        base = samp.mul(vec3(uColor)).mul(2.6);
-      }
-      const sand = terrain.colors?.sand ? vec3(terrain.colors.sand) : vec3(0.79, 0.62, 0.42);
-      const wob = sin(positionLocal.x.mul(9.0).add(positionLocal.z.mul(6.0))).mul(sin(positionLocal.z.mul(11.0).sub(positionLocal.x.mul(4.0)))).mul(0.05);
-      const foot = float(1.0).sub(smoothstep(-0.07, 0.07, positionLocal.y.add(wob))).mul(0.8).add(smoothstep(0.8, 1.0, normalLocal.y).mul(0.18));
-      return mix(base.mul(mix(float(0.62), float(1.08), upness)), sand, foot.mul(o.sandFoot));
-    })();
-    // Close-up view-space micro-bump from the rock scan replaces detail-5's 20,480 tris with 1,280 tris.
-    if (triplanar && o.albedo) {
-      mat.normalNode = Fn(() => {
-        const N = normalize(transformNormalToView(normalLocal));
-        const p = positionLocal.mul(1.1);
-        const w = pow(abs(normalLocal), vec3(4.0)), ws = w.x.add(w.y).add(w.z);
-        const samp = texture(o.albedo, p.zy).rgb.mul(w.x).add(texture(o.albedo, p.xz).rgb.mul(w.y)).add(texture(o.albedo, p.xy).rgb.mul(w.z)).div(ws);
-        const h = dot(samp, vec3(0.3, 0.59, 0.11));
-        const dpx = dFdx(positionView), dpy = dFdy(positionView);
-        const r1 = cross(dpy, N), r2 = cross(N, dpx);
-        const det = dot(dpx, r1);
-        const grad = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det)).div(abs(det).max(1e-5));
-        return normalize(N.sub(clamp(grad.mul(0.06), -0.45, 0.45)));
-      })();
+  // Exact full-fidelity triplanar rock material across all LODs (no seam stretching, no noisy derivative bump).
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
+  mat.colorNode = Fn(() => {
+    const upness = smoothstep(-0.2, 0.9, normalLocal.y);
+    let base = vec3(uColor);
+    if (o.albedo) {
+      const w = pow(abs(normalLocal), vec3(4.0)), ws = w.x.add(w.y).add(w.z);
+      const p = positionLocal.mul(1.1);
+      const tri = texture(o.albedo, p.zy).rgb.mul(w.x).add(texture(o.albedo, p.xz).rgb.mul(w.y)).add(texture(o.albedo, p.xy).rgb.mul(w.z)).div(ws);
+      base = tri.mul(vec3(uColor)).mul(2.6);
     }
-    if (terrain.shadowNode && terrain.applyDuneShadow) terrain.applyDuneShadow(mat, varying(terrain.shadowNode(positionWorld)));
-    return mat;
-  };
-  const matNear = makeMat(true), matFar = makeMat(false);
+    const sand = terrain.colors?.sand ? vec3(terrain.colors.sand) : vec3(0.79, 0.62, 0.42);
+    const wob = sin(positionLocal.x.mul(9.0).add(positionLocal.z.mul(6.0))).mul(sin(positionLocal.z.mul(11.0).sub(positionLocal.x.mul(4.0)))).mul(0.05);
+    const foot = float(1.0).sub(smoothstep(-0.07, 0.07, positionLocal.y.add(wob))).mul(0.8).add(smoothstep(0.8, 1.0, normalLocal.y).mul(0.18));
+    return mix(base.mul(mix(float(0.62), float(1.08), upness)), sand, foot.mul(o.sandFoot));
+  })();
+  if (terrain.shadowNode && terrain.applyDuneShadow) terrain.applyDuneShadow(mat, varying(terrain.shadowNode(positionWorld)));
 
   const group = new THREE.Group();
   group.name = 'dune-rocks';
   const geos = [], allMeshes = [];
-  // 4 buckets per variant:
-  //   0: LOD0 detail=3 (1280 tris, near/large, castShadow=true, triplanar+bump)
-  //   1: LOD1 detail=2 (320 tris, medium near rocks size>=0.14 & dist<85, castShadow=true, 1-tap)
-  //   2: LOD1 detail=2 (320 tris, far/small no-shadow, castShadow=false, 1-tap)
-  //   3: LOD2 detail=1 (80 tris, tiny pebbles & distant stones, castShadow=false, 1-tap)
-  const buckets = [[], [], [], []];
-  const mkM = (g, mat, cap, cast) => {
+  // 5 buckets per variant:
+  //   0: LOD0 detail=5 (20480 tris, close hero boulders, exact baseline geometry, castShadow)
+  //   1: LOD1 detail=3 (1280 tris, midground boulders, castShadow)
+  //   2: LOD1 detail=3 (1280 tris, midground boulders outside shadow distance, no castShadow)
+  //   3: LOD2 detail=2 (320 tris, near/mid pebbles within shadow distance, castShadow)
+  //   4: LOD2 detail=2 (320 tris, distant/sub-threshold pebbles, no castShadow)
+  const buckets = [[], [], [], [], []];
+  const mkM = (g, cap, cast) => {
     const m = new THREE.InstancedMesh(g, mat, cap);
     m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; m.count = 0;
     group.add(m); allMeshes.push(m); return m;
   };
   for (let v = 0; v < VARIANTS; v++) {
     const sd = o.seed * 53 + v * 811;
-    const g0 = buildRock(sd, 3), g1 = buildRock(sd, 2), g2 = buildRock(sd, 1);
+    const g0 = buildRock(sd, 5), g1 = buildRock(sd, 3), g2 = buildRock(sd, 2);
     geos.push(g0, g1, g2);
-    buckets[0].push(mkM(g0, matNear, Math.min(o.max, 600), true));
-    buckets[1].push(mkM(g1, matFar, Math.min(o.max, 3000), true));
-    buckets[2].push(mkM(g1, matFar, o.max, false));
-    buckets[3].push(mkM(g2, matFar, o.max, false));
+    buckets[0].push(mkM(g0, Math.min(o.max, 400), true));
+    buckets[1].push(mkM(g1, Math.min(o.max, 2500), true));
+    buckets[2].push(mkM(g1, Math.min(o.max, 2500), false));
+    buckets[3].push(mkM(g2, o.max, true));
+    buckets[4].push(mkM(g2, o.max, false));
+  }
+
+  let shEnabled = true, shMaxDist = 140, shMinSize = 0.0;
+  function setShadowQuality({ enabled = true, maxDist = 140, minSize = 0.0 } = {}) {
+    shEnabled = !!enabled;
+    shMaxDist = Math.max(0, maxDist);
+    shMinSize = Math.max(0, minSize);
+    for (const b of [0, 1, 3]) for (const m of buckets[b]) m.castShadow = shEnabled;
+    lastX = NaN;
   }
 
   const mounds = o.mounds && terrain.sandMounds ? terrain.sandMounds(4000, 0.13) : null;
@@ -200,7 +187,7 @@ export function createDuneRocks({ terrain, options = {} }) {
     const camX = camera.position.x, camZ = camera.position.z, rMax = o.radius;
     const tx0 = Math.floor((camX - rMax) / tileWorld), tx1 = Math.floor((camX + rMax) / tileWorld);
     const tz0 = Math.floor((camZ - rMax) / tileWorld), tz1 = Math.floor((camZ + rMax) / tileWorld);
-    const cnts = Array.from({ length: 4 }, () => new Array(VARIANTS).fill(0));
+    const cnts = Array.from({ length: 5 }, () => new Array(VARIANTS).fill(0));
     let built = 0; const maxBuild = cold ? 1e9 : 6; pendingTiles = false;
     mounds?.begin();
 
@@ -225,12 +212,11 @@ export function createDuneRocks({ terrain, options = {} }) {
         const dist = Math.hypot(x - camX, z - camZ);
         if (dist > rMax * Math.min(1, 0.25 + size * 1.6)) continue;
         const v = d[k + 7];
-        // Hero detail=3 for large/close rocks; shadow-casting detail=2 for medium rocks < 85 m; no-shadow for tiny pebbles/far.
+        const casts = shEnabled && dist < shMaxDist && size >= shMinSize;
         let b;
         if (size > dist * o.lod) b = 0;
-        else if (size >= 0.14 && dist < 85) b = 1;
-        else if (size > dist * 0.008) b = 2;
-        else b = 3;
+        else if (size > dist * 0.011) b = casts ? 1 : 2;
+        else b = casts ? 3 : 4;
         const m = buckets[b][v];
         if (cnts[b][v] >= m.instanceMatrix.count) continue;
         q.setFromEuler(e.set(d[k + 3], d[k + 4], d[k + 5]));
@@ -240,18 +226,18 @@ export function createDuneRocks({ terrain, options = {} }) {
     }
 
     total = 0;
-    for (let b = 0; b < 4; b++) for (let v = 0; v < VARIANTS; v++) {
+    for (let b = 0; b < 5; b++) for (let v = 0; v < VARIANTS; v++) {
       const m = buckets[b][v]; m.count = cnts[b][v]; total += cnts[b][v]; m.instanceMatrix.needsUpdate = true;
     }
     mounds?.end();
   }
 
   return {
-    mesh: group, update,
+    mesh: group, update, setShadowQuality,
     get count() { return total; },
     setColor(c) { uColor.value.set(c); },
     setAmount(a) { o.amount = Math.max(0, a); tileCache.clear(); lastX = NaN; },
     refresh() { tileCache.clear(); lastX = NaN; },
-    dispose() { geos.forEach((g) => g.dispose()); allMeshes.forEach((m) => m.dispose()); matNear.dispose(); matFar.dispose(); mounds?.dispose(); },
+    dispose() { geos.forEach((g) => g.dispose()); allMeshes.forEach((m) => m.dispose()); mat.dispose(); mounds?.dispose(); },
   };
 }

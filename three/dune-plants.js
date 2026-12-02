@@ -102,9 +102,21 @@ export function createDuneGrass({ terrain, options = {} }) {
     const g2 = buildTuft(bl, sd, KINDS[v][1], KINDS[v][2], 2);
     geos.push(g0, g1, g2);
     lodM[0].push(mkM(g0, Math.min(cap, 260), true));
-    lodM[1].push(mkM(g1, Math.min(cap, 500), true));
+    lodM[1].push(mkM(g1, Math.min(cap, 900), true));
     lodM[2].push(mkM(g1, Math.min(cap, 1000), false));
     lodM[3].push(mkM(g2, cap, false));
+  }
+
+  let shEnabled = !!o.castShadow, curShadowDist = 85;
+  function setShadowQuality({ enabled = true, maxDist = 85 } = {}) {
+    shEnabled = !!enabled && !!o.castShadow;
+    curShadowDist = Math.max(0, maxDist);
+    for (let v = 0; v < VARIANTS; v++) {
+      lodM[0][v].castShadow = shEnabled && curShadowDist > 0;
+      lodM[1][v].castShadow = shEnabled && curShadowDist > 18;
+      lodM[3][v].castShadow = shEnabled && curShadowDist > 60;
+    }
+    lastX = NaN;
   }
 
   const mounds = o.mounds && terrain.sandMounds ? terrain.sandMounds(2500, 0.1) : null;
@@ -201,7 +213,7 @@ export function createDuneGrass({ terrain, options = {} }) {
         const fade = 1 - Math.min(1, Math.max(0, (dist - rFade0) * rFadeInv));
         if (fade < 0.08) continue;
         const size = d[k + 7] * fade, tall = size * d[k + 8], v = d[k + 9];
-        const bucket = dist < 18 ? 0 : (dist < 35 ? 1 : (dist < 58 ? 2 : 3));
+        const bucket = dist < 18 ? 0 : (dist < 58 ? (shEnabled && dist < curShadowDist ? 1 : 2) : 3);
         const m = lodM[bucket][v];
         if (cnts[bucket][v] >= m.instanceMatrix.count) continue;
         nrm.set(d[k + 3] * 0.5, 1, d[k + 5] * 0.5).normalize();
@@ -219,7 +231,7 @@ export function createDuneGrass({ terrain, options = {} }) {
   }
 
   return {
-    mesh: group, update,
+    mesh: group, update, setShadowQuality,
     get count() { return total; },
     setSun(dir) { uSun.value.copy(dir).normalize(); },
     refresh() { tileCache.clear(); lastX = NaN; },

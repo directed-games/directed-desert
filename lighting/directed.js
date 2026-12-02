@@ -17,22 +17,93 @@ export const CLEAR_DESERT = {
   exposure: 0.95, bloomGain: 1.3, gradeIntensity: 0,
 };
 
+// Sliding shadow quality scale: Off, Low, Mid, High, Super (default — full 4x4096 + full-res contact shadows),
+// and Super Duper (adds GTAO + max caster reach). Controls both the lighting kit's CSM/contact/AO passes and
+// the per-object shadow-casting budgets (rocks, bushes, trees, grass).
+export const SHADOW_QUALITIES = ['off', 'low', 'mid', 'high', 'super', 'super-duper'];
+
+export const SHADOW_PRESETS = {
+  off: {
+    label: 'Off',
+    sunShadows: false,
+    farShadowFrom: 0,
+    settings: { shadowFar: '70-m', cascades: 'one-map', shadowMap: '1024', contact: 'off', ao: 'off' },
+    rocks: { enabled: false, maxDist: 0, minSize: 99 },
+    bushes: { enabled: false, maxDist: 0, lod0Leaves: false },
+    trees: { enabled: false, maxDist: 0, lod0Leaves: false, farShadowFrom: 0 },
+    grass: { enabled: false, maxDist: 0 },
+  },
+  low: {
+    label: 'Low',
+    sunShadows: true,
+    farShadowFrom: 140,
+    settings: { shadowFar: '150-m', cascades: 'two-cascades', shadowMap: '1024', contact: 'off', ao: 'off' },
+    rocks: { enabled: true, maxDist: 55, minSize: 0.22 },
+    bushes: { enabled: true, maxDist: 45, lod0Leaves: false },
+    trees: { enabled: true, maxDist: 150, lod0Leaves: false, farShadowFrom: 140 },
+    grass: { enabled: false, maxDist: 0 },
+  },
+  mid: {
+    label: 'Mid',
+    sunShadows: true,
+    farShadowFrom: 190,
+    settings: { shadowFar: '200-m', cascades: 'three-cascades', shadowMap: '2048', contact: 'off', ao: 'off' },
+    rocks: { enabled: true, maxDist: 85, minSize: 0.12 },
+    bushes: { enabled: true, maxDist: 75, lod0Leaves: false },
+    trees: { enabled: true, maxDist: 205, lod0Leaves: true, farShadowFrom: 190 },
+    grass: { enabled: true, maxDist: 35 },
+  },
+  high: {
+    label: 'High',
+    sunShadows: true,
+    farShadowFrom: 190,
+    settings: { shadowFar: '200-m', cascades: 'four-cascades', shadowMap: '2048', contact: 'half-resolution', ao: 'off' },
+    rocks: { enabled: true, maxDist: 110, minSize: 0.07 },
+    bushes: { enabled: true, maxDist: 100, lod0Leaves: true },
+    trees: { enabled: true, maxDist: 205, lod0Leaves: true, farShadowFrom: 190 },
+    grass: { enabled: true, maxDist: 55 },
+  },
+  super: {
+    label: 'Super',
+    sunShadows: true,
+    farShadowFrom: 280,
+    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'full-resolution', ao: 'off' },
+    rocks: { enabled: true, maxDist: 140, minSize: 0 },
+    bushes: { enabled: true, maxDist: 130, lod0Leaves: true },
+    trees: { enabled: true, maxDist: 300, lod0Leaves: true, farShadowFrom: 280 },
+    grass: { enabled: true, maxDist: 85 },
+  },
+  'super-duper': {
+    label: 'Super Duper',
+    sunShadows: true,
+    farShadowFrom: 280,
+    settings: { shadowFar: '300-m', cascades: 'four-cascades', shadowMap: '4096', contact: 'full-resolution', ao: 'half-resolution-16-samples-temporal' },
+    rocks: { enabled: true, maxDist: 140, minSize: 0 },
+    bushes: { enabled: true, maxDist: 160, lod0Leaves: true },
+    trees: { enabled: true, maxDist: 320, lod0Leaves: true, farShadowFrom: 280 },
+    grass: { enabled: true, maxDist: 120 },
+  },
+};
+
+export function resolveShadowQuality(q) {
+  if (typeof q === 'number' && Number.isFinite(q)) return SHADOW_QUALITIES[Math.max(0, Math.min(SHADOW_QUALITIES.length - 1, Math.round(q)))];
+  if (typeof q === 'string') {
+    const k = q.trim().toLowerCase().replace(/[\s_]+/g, '-');
+    if (k in SHADOW_PRESETS) return k;
+    const n = Number(k);
+    if (Number.isFinite(n) && k !== '') return SHADOW_QUALITIES[Math.max(0, Math.min(SHADOW_QUALITIES.length - 1, Math.round(n)))];
+  }
+  return 'super';
+}
+
 // Kit graphics settings this plugin changes from the kit's 'high' preset.
-// aa: the kit's default temporal AA (TRAA) makes the dune skyline flicker even with the camera still
-// (measured: up to 186/255 per-pixel change frame to frame along the horizon). 4x multisampling is
-// steady and anti-aliases crest and skyline edges properly; FXAA on top of it blurred the fine sand grain.
-// (The kit's lens flare is left off: it drops a large green ghost over the foreground when the sun is in frame.)
-// shadowFar / cascades / shadowMap: the dune terrain shadows itself from its heightfield, so the kit's
-// shadow map only serves objects standing on it (player, rocks, bushes, trees). Three 2048 px cascades out to
-// 200 m (~2 cm/texel near the camera, handing off to tree far-shadows at 190 m) cut shadow fillrate 5.3x vs
-// 4x4096. Empty occlusion/volumetric scenes and radial godrays stay off so the post chain does no wasted work.
+// aa: the kit's default temporal AA (TRAA) makes the dune skyline flicker even with the camera still. 4x MSAA is
+// steady and anti-aliases crest and skyline edges cleanly.
+// Default shadow quality is 'super' (4x4096 cascades to 300 m + full-resolution contact shadows) for full visual
+// fidelity, while idle volumetric fog and radial godrays stay off. Callers can pass options.shadowQuality.
 export const SETTINGS = {
   aa: '4-msaa',
-  shadowFar: '200-m',
-  cascades: 'three-cascades',
-  shadowMap: '2048',
-  ao: 'off',
-  contact: 'off',
+  ...SHADOW_PRESETS.super.settings,
   volumetricFog: 'off',
   godrays: 'off',
 };
@@ -72,9 +143,11 @@ export async function createRenderer({ trackTimestamp = false, ...options } = {}
 }
 
 export function createLighting({ renderer, scene, camera, options = {} }) {
-  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, ...kitOptions } = options;
+  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, ...kitOptions } = options;
+  const shadowQuality = resolveShadowQuality(shadowOpt);
+  const shadowPreset = SHADOW_PRESETS[shadowQuality];
   const night = { ...NIGHT, ...nightOpt };
-  const settings = { ...SETTINGS, ...options.settings };
+  const settings = { ...SETTINGS, ...shadowPreset.settings, ...options.settings };
   delete kitOptions.settings;
   // The kit paints a large phased moon (2.6 units across) into the daytime sky and has no option for it.
   // Its sky shader breaks with no moon, a zero-size one (black sky) or one below about 0.1 (shader error),
@@ -179,7 +252,12 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   // ground casts into the shadow map too and would otherwise shadow itself; over the kit's deep shadow range it
   // amounts to tens of centimetres, so a rock's shadow began a rock's height away from the rock. The dune
   // terrain does not cast into the map (it shadows itself from its heightfield), so the bias can be tiny.
-  const tightShadows = () => scene.traverse((o) => { if (o.isDirectionalLight && o.shadow) { o.shadow.bias = -0.00004; o.shadow.normalBias = 0.012; o.shadow.radius = 1.2; } });
+  const tightShadows = () => scene.traverse((o) => {
+    if (o.isDirectionalLight && o.shadow) {
+      o.castShadow = shadowPreset.sunShadows;
+      o.shadow.bias = -0.00004; o.shadow.normalBias = 0.012; o.shadow.radius = 1.2;
+    }
+  });
   tightShadows();
 
   // Heat haze. Air just above hot ground is a layer of mixing densities; a line of sight that runs through it
@@ -260,6 +338,8 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   return {
     name: 'directed',
     rig,
+    shadowQuality,
+    shadowPreset,
     sunDirection,
     sunColor,
     get hour() { return rig.daylight.hour; },

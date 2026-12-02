@@ -48,6 +48,7 @@ export interface DuneFlora {
   setSun(dir: THREE.Vector3): void;
   setWind(strength: number): void;
   setColors(colors: { bark?: THREE.ColorRepresentation; leaf?: THREE.ColorRepresentation }): void;
+  setShadowQuality(opts?: { enabled?: boolean; maxDist?: number; lod0Leaves?: boolean; farShadowFrom?: number | null }): void;
   refresh(): void;
   dispose(): void;
 }

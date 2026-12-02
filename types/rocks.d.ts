@@ -34,6 +34,7 @@ export interface DuneRocks {
   readonly count: number;
   setColor(color: THREE.ColorRepresentation): void;
   setAmount(amount: number): void;
+  setShadowQuality(opts?: { enabled?: boolean; maxDist?: number; minSize?: number }): void;
   refresh(): void;
   dispose(): void;
 }

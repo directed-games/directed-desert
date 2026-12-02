@@ -85,6 +85,7 @@
   <div class="row"><span>Bushes</span><input id="bushAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
   <div class="row"><span>Trees</span><input id="treeAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
   <div class="row"><span>Grass</span><input id="plantAmt" type="range" min="0" max="5" step="0.05" value="1" /></div>
+  <div class="row"><span>Shadows: <b id="shadowOut">Super</b></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /></div>
   <div class="row">
     <button id="rebake">Re-bake</button>
     <button id="autowalk">Auto-walk: OFF</button>
@@ -112,6 +113,19 @@ import { createDuneHorizon } from '../three/dune-horizon.js';
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const presetEl = $('preset'), modeEl = $('mode'), seedEl = $('seed'), colorEl = $('color'), hourEl = $('hour');
+const shadowEl = $('shadowQual'), shadowOut = $('shadowOut');
+const SHADOW_NAMES = ['off', 'low', 'mid', 'high', 'super', 'super-duper'];
+const SHADOW_LABELS = ['Off', 'Low', 'Mid', 'High', 'Super', 'Super Duper'];
+const parseShadow = (v) => {
+  if (v == null || v === '') return 4;
+  const n = Number(v);
+  if (Number.isFinite(n)) return Math.max(0, Math.min(5, Math.round(n)));
+  const idx = SHADOW_NAMES.indexOf(String(v).trim().toLowerCase().replace(/[\s_]+/g, '-'));
+  return idx >= 0 ? idx : 4;
+};
+let shadowIdx = parseShadow(params.get('shadows'));
+shadowEl.value = String(shadowIdx);
+shadowOut.textContent = SHADOW_LABELS[shadowIdx];
 const statsEl = $('stats'), autoBtn = $('autowalk');
 const nums = (key) => (params.get(key) ?? '').split(',').map(Number);
 if (params.get('preset')) presetEl.value = params.get('preset');
@@ -148,16 +162,22 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(view ? view[5] || 65 : 65, innerWidth / innerHeight, 0.2, 14000);
 
 // kit=<json> passes extra kit-specific options through (for tuning a lighting kit from the URL).
-const lightOpts = { ...JSON.parse(params.get('kit') || '{}') };
+const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], ...JSON.parse(params.get('kit') || '{}') };
 if (params.has('hour')) lightOpts.hour = Number(params.get('hour'));
 if (params.get('look')) lightOpts.look = params.get('look');
 let lighting;
-try {
-  lighting = kit.createLighting({ renderer, scene, camera, options: lightOpts });
-} catch (e) {
-  if (kitName === 'basic') throw e;
-  console.warn(`Lighting kit "${kitName}" failed, using basic:`, e);
-  fallbackWhy = e.message; fallback = true; kitName = 'basic';
+const makeLighting = (opts) => {
+  try {
+    return kit.createLighting({ renderer, scene, camera, options: opts });
+  } catch (e) {
+    if (kitName === 'basic') throw e;
+    console.warn(`Lighting kit "${kitName}" failed, using basic:`, e);
+    fallbackWhy = e.message; fallback = true; kitName = 'basic';
+    return null;
+  }
+};
+lighting = makeLighting(lightOpts);
+if (!lighting) {
   kit = await import('../lighting/basic.js');
   lighting = kit.createLighting({ renderer, scene, camera, options: lightOpts });
 }
@@ -167,6 +187,37 @@ const showHour = () => { const h = lighting.hour; $('hourOut').textContent = `${
 showHour();
 hourEl.addEventListener('input', () => { lighting.setHour(Number(hourEl.value)); showHour(); });
 if (lighting.rig) $('helpKit').textContent = ' · B lighting kit on/off';
+
+const applyObjectShadows = () => {
+  const sp = lighting.shadowPreset;
+  if (!sp) return;
+  cap.castShadow = sp.sunShadows;
+  rocks?.setShadowQuality?.(sp.rocks);
+  bushes?.setShadowQuality?.(sp.bushes);
+  trees?.setShadowQuality?.(params.has('farsh') ? { ...sp.trees, farShadowFrom: Number(params.get('farsh')) } : sp.trees);
+  grass?.setShadowQuality?.(sp.grass);
+};
+
+shadowEl.addEventListener('input', () => {
+  shadowOut.textContent = SHADOW_LABELS[Number(shadowEl.value)] || 'Super';
+});
+shadowEl.addEventListener('change', () => {
+  shadowIdx = Number(shadowEl.value);
+  shadowOut.textContent = SHADOW_LABELS[shadowIdx];
+  const curHour = lighting.hour;
+  const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
+  if (kitName === 'directed') {
+    lighting.dispose();
+    const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], hour: curHour };
+    lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
+    if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
+    lighting.update(0, target);
+    terrain?.setSun(lighting.sunDirection, lighting.sunColor);
+    grass?.setSun(lighting.sunDirection);
+    trees?.setSun?.(lighting.sunDirection);
+  }
+  applyObjectShadows();
+});
 
 // Capsule walker (radius 0.32 m, height 1.8 m)
 const player = new THREE.Group();
@@ -278,7 +329,8 @@ async function buildWorld() {
   for (const old of [bushes, trees]) if (old) { scene.remove(old.mesh); old.dispose(); }
   bushes = trees = null;
   if (params.get('bushes') !== '0') { bushes = createDuneBushes({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('bushamt') ?? $('bushAmt').value) } }); scene.add(bushes.mesh); }
-  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? 190) } }); scene.add(trees.mesh); }
+  if (params.get('trees') !== '0') { trees = createDuneTrees({ terrain, options: { seed, barkMaps: barkMaps.length ? barkMaps : null, amount: Number(params.get('treeamt') ?? $('treeAmt').value), farShadowFrom: Number(params.get('farsh') ?? lighting.shadowPreset?.farShadowFrom ?? 280) } }); scene.add(trees.mesh); }
+  applyObjectShadows();
   window.__DEMO_FLORA = { bushes, trees };
   if (prints) { scene.remove(prints.mesh); prints.dispose(); }
   prints = createFootprints({ terrain });
@@ -435,11 +487,12 @@ renderer.setAnimationLoop(() => {
 window.__DEMO = {
   get prints() { return prints; },
   view, // the free camera from view= (an array; tests turn the camera by changing it)
-  lighting,
+  get lighting() { return lighting; },
   get terrain() { return terrain; },
   rebake,
   state: () => ({
     preset: presetEl.value, mode: modeEl.value, seed: Number(seedEl.value), lighting: kitName, fallback,
+    shadows: SHADOW_NAMES[shadowIdx],
     terrains: scene.children.filter((c) => c.name === 'dune-clipmap').length, pos: { ...body },
   }),
 };

@@ -1,10 +1,14 @@
 import type * as THREE from 'three/webgpu';
 
+export type ShadowQuality = 'off' | 'low' | 'mid' | 'high' | 'super' | 'super-duper';
+
 export interface LightingOptions {
   /** Time of day, 0..24. */
   hour?: number;
   /** Kit-specific look name; a kit may ignore it. */
   look?: string;
+  /** Shadow quality tier (directed kit: 'off' | 'low' | 'mid' | 'high' | 'super' | 'super-duper', or 0..5). */
+  shadowQuality?: ShadowQuality | number;
 }
 
 /** The contract every lighting kit in lighting/ implements. See lighting/README.md. */

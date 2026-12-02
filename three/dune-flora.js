@@ -264,9 +264,9 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     const g2 = growPlant(o.seed * 97 + v * 613, habits[v], 2);
     for (const g of [g0.bark, g0.leaf, g1.bark, g1.leaf, g2.bark, g2.leaf]) if (g) geos.push(g);
     const cap0 = Math.min(o.max, 250), cap1 = Math.min(o.max, 1200);
-    // LOD0 bark casts crisp close-up branch shadows (~30 bushes < 18 m); skip 11k-tri hero leaves in shadow pass.
+    // LOD0 bark + leaves cast crisp close-up shadows by default (adjustable live via setShadowQuality).
     barkM[0][v] = mkInst(g0.bark, barkMat, cap0, true);
-    leafM[0][v] = mkInst(g0.leaf, leafMat, cap0, false);
+    leafM[0][v] = mkInst(g0.leaf, leafMat, cap0, true);
     barkM[1][v] = mkInst(g1.bark, barkMat, cap1, true);
     leafM[1][v] = mkInst(g1.leaf, leafMat, cap1, true);
     barkM[2][v] = mkInst(g2.bark, barkMat, o.max, true);
@@ -274,6 +274,8 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     barkFarM[v] = mkInst(g2.bark, barkMat, o.max, false);
     leafFarM[v] = mkInst(g2.leaf, leafMat, o.max, false);
   }
+
+  let shEnabled = true, curShadowDist = shadowDist;
 
   const mounds = mound && o.mounds && terrain.sandMounds ? terrain.sandMounds(3000, moundRatio) : null;
   if (mounds) group.add(mounds.mesh);
@@ -416,14 +418,14 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
         } else if (dist < lodDist[1]) {
           if (barkM[1][v] && cB[1][v] < barkM[1][v].instanceMatrix.count) barkM[1][v].setMatrixAt(cB[1][v]++, m4);
           if (leafM[1][v] && cL[1][v] < leafM[1][v].instanceMatrix.count) leafM[1][v].setMatrixAt(cL[1][v]++, m4);
-        } else if (dist < shadowDist) {
+        } else if (dist < curShadowDist) {
           if (barkM[2][v] && cB[2][v] < barkM[2][v].instanceMatrix.count) barkM[2][v].setMatrixAt(cB[2][v]++, m4);
           if (leafM[2][v] && cL[2][v] < leafM[2][v].instanceMatrix.count) leafM[2][v].setMatrixAt(cL[2][v]++, m4);
         } else {
           if (barkFarM[v] && cBF[v] < barkFarM[v].instanceMatrix.count) barkFarM[v].setMatrixAt(cBF[v]++, m4);
           if (leafFarM[v] && cLF[v] < leafFarM[v].instanceMatrix.count) leafFarM[v].setMatrixAt(cLF[v]++, m4);
         }
-        if (far && nf < o.max && dist > o.farShadowFrom * 0.7) far.geometry.attributes.inst.setXYZW(nf++, x, y + 0.03 + dist * 0.0004, z, habits[v].height * sc);
+        if (far && far.visible && nf < o.max && dist > o.farShadowFrom * 0.7) far.geometry.attributes.inst.setXYZW(nf++, x, y + 0.03 + dist * 0.0004, z, habits[v].height * sc);
         if (mounds && dist < 110) { const mr = d[k + 9] * fade; tmpN[0] = d[k + 11]; tmpN[1] = d[k + 12]; tmpN[2] = d[k + 13]; mounds.add(x + mounds.wind[0] * mr * 0.3, z + mounds.wind[1] * mr * 0.3, mr, d[k + 10], tmpN); }
       }
     }
@@ -441,8 +443,23 @@ function scatter({ terrain, o, habits, accept, size, sink, mound, moundRatio = 0
     if (far) { far.geometry.instanceCount = nf; far.geometry.attributes.inst.needsUpdate = true; }
   }
 
+  function setShadowQuality({ enabled = true, maxDist = shadowDist, lod0Leaves = true, farShadowFrom = null } = {}) {
+    shEnabled = !!enabled;
+    curShadowDist = Math.max(0, maxDist);
+    for (let l = 0; l < LODS; l++) for (let v = 0; v < V; v++) {
+      if (barkM[l][v]) barkM[l][v].castShadow = shEnabled;
+      if (leafM[l][v]) leafM[l][v].castShadow = shEnabled && (l > 0 || lod0Leaves);
+    }
+    if (far && farShadowFrom !== null) {
+      o.farShadowFrom = Math.max(0, farShadowFrom);
+      uFrom.value = o.farShadowFrom;
+      far.visible = o.farShadowFrom > 0;
+    }
+    lastX = NaN;
+  }
+
   return {
-    mesh: group, update,
+    mesh: group, update, setShadowQuality,
     get count() { return total; },
     setAmount(a) { o.amount = Math.max(0, a); tileCache.clear(); lastX = NaN; },
     setWind(v) { uWind.value = v; },
@@ -475,7 +492,7 @@ export function createDuneBushes({ terrain, options = {} }) {
   ];
   const api = scatter({
     terrain, o, habits, sink: 0.03,
-    lodDist: [18, 52], shadowDist: 75, tileSize: 48,
+    lodDist: [18, 52], shadowDist: 130, tileSize: 48,
     mound: (h, sc) => Math.max(0.3, h.height * sc * (0.42 + h.spread * 0.4)),
     size: (r) => 0.6 + r * r * 1.3,
     accept: (x, z, _h, tmpN, tmpM) => {
@@ -491,7 +508,7 @@ export function createDuneBushes({ terrain, options = {} }) {
 
 export function createDuneTrees({ terrain, options = {} }) {
   const o = { amount: 1, radius: 600, spacing: 22, density: 0.3, cover: 0.4, patchSize: 220, maxSand: 0.15, seed: 1, max: 1500,
-    barkTint: 0xffffff, leafTint: 0xffffff, wind: 0.4, barkMaps: null, barkGain: 1.5, barkRelief: 1.4, farShadowFrom: 190, mounds: true, ...options };
+    barkTint: 0xffffff, leafTint: 0xffffff, wind: 0.4, barkMaps: null, barkGain: 1.5, barkRelief: 1.4, farShadowFrom: 280, mounds: true, ...options };
   const habits = [
     { sides: 7, stems: 1, height: 3.2, radius: 0.16, depth: 4, forks: [2, 3], spread: 0.6, crook: 0.42, droop: 0.25, lean: 0.25, leaves: 0, leafSize: 0, bark: 0x4a3b30 },
     { sides: 7, stems: 1, height: 2.6, radius: 0.2, depth: 4, forks: 2, spread: 0.75, crook: 0.5, droop: 0.5, lean: 0.35, leaves: 0, leafSize: 0, bark: 0x4a3b30 },
@@ -501,7 +518,7 @@ export function createDuneTrees({ terrain, options = {} }) {
   ];
   const api = scatter({
     terrain, o, habits, farShadow: true,
-    lodDist: [45, 160], shadowDist: 205, tileSize: 132,
+    lodDist: [45, 160], shadowDist: 300, tileSize: 132,
     moundRatio: 0.09, mound: (h, sc) => Math.min(1.5, 0.35 + h.radius * sc * 5), sink: 0.05,
     size: (r) => 0.8 + r * 0.9,
     accept: (x, z, habit) => (terrain.sandDepthAt ? terrain.sandDepthAt(x, z) : 0) <= (habit.maxSand ? habit.maxSand - 0.05 : o.maxSand),
