@@ -119,7 +119,7 @@ const LEVELS = 6; // default ring count; options.levels overrides (each level do
 // Build one quadrant [x0, x1) x [z0, z1) of a GRID x GRID clipmap ring. Outer rings (hollow = true) omit the
 // guaranteed-covered inner core [-inner+2, inner-2) so rings draw front-to-back with hardware Early-Z and zero
 // fragment discard. Each quadrant carries an expanded bounding sphere for per-quadrant frustum culling.
-function buildQuadGeo(x0, x1, z0, z1, hollow, innerCore) {
+function buildQuadGeo(x0, x1, z0, z1, hollow, innerCore, flip) {
   const verts = [], idx = [], w = x1 - x0 + 1, h = z1 - z0 + 1;
   const map = new Int32Array(w * h).fill(-1);
   const vert = (ix, iz) => {
@@ -132,8 +132,9 @@ function buildQuadGeo(x0, x1, z0, z1, hollow, innerCore) {
     for (let ix = x0; ix < x1; ix++) {
       if (hollow && ix >= -innerCore && ix < innerCore && iz >= -innerCore && iz < innerCore) continue;
       const a = vert(ix, iz), b = vert(ix + 1, iz), c = vert(ix, iz + 1), d = vert(ix + 1, iz + 1);
-      // Split along (a-d) diagonal so odd-vertex morph toward (-oddX, -oddZ) never folds triangles.
-      idx.push(a, c, d, a, d, b);
+      // Split along the a-d diagonal, or b-c when flipped (see splitFlip). The odd-vertex morph goes toward
+      // (-oddX, -oddZ) for a-d and (-oddX, +oddZ) for b-c, so it never folds triangles.
+      if (flip) idx.push(a, c, b, b, c, d); else idx.push(a, c, d, a, d, b);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -329,6 +330,13 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   let curDetail = detail;
   let morphTarget = null;
   const macroPeriodic = macro.periodic !== false;
+  // Which diagonal the mesh's quads are split along. A brink that crosses the grid against the split is drawn
+  // as a row of small pyramids, one a cell: the edge between sunlit sand and slip face then has teeth, clearest
+  // at a low sun (the size of a mesh cell, so a few pixels at any distance). One that runs with the split is
+  // drawn straight. Dunes under one wind have nearly all their brinks one way (83 to 97% in the erg demo), so
+  // the split is chosen from the baked slopes: slip faces falling toward +x+z or -x-z want b-c.
+  const lean = (f) => { let s = 0; const m = f.masks; for (let i = 0; i < m.length; i += 4) s += (m[i] - 127.5) * (m[i + 1] - 127.5) * m[i + 2]; return s / m.length; };
+  const splitFlip = lean(macro) + (detail ? lean(detail) : 0) > 0;
   const opts = {
     baseCell: Math.min(detail ? detail.cellSize : macro.cellSize, 1),
     detailGain: 1,
@@ -625,7 +633,7 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
     const ringDist = max(abs(loc.x), abs(loc.z)).div(float(HALF));
     const doMorph = smoothstep(0.75, 1.0, ringDist).mul(smoothstep(uMorphFade, uMorphFade.mul(0.9), cellL));
     const odd = fract(abs(loc.xz).mul(0.5)).mul(2.0); // 0 on even parent verts, 1 on odd child verts
-    const morphedLoc = loc.xz.sub(odd.mul(doMorph));
+    const morphedLoc = loc.xz.sub(odd.mul(doMorph).mul(vec2(1.0, splitFlip ? -1.0 : 1.0)));
     const worldXZ = snapXZ.add(morphedLoc.mul(cellL));
     const dFade = float(1.0).sub(smoothstep(uDetailWl.mul(0.08), uDetailWl.mul(0.3), cellL.mul(doMorph.add(1.0))));
     const ce = cellL.mul(doMorph.add(1.0));
@@ -1045,8 +1053,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   })) : null;
 
   // Terrain dune shadow evaluated ONCE per fragment via applyDuneShadow (never duplicated across CSM cascades)
-  // and shared with emissiveNode's glint shadow: 1 hardware-bilinear tap for macro dunes (kilometre reach, zero
-  // thin-crest bright specks) + a short 6-step hardware-bilinear detail march (zero pow, skipped past 2.5 km).
+  // and shared with the glints: one filtered tap of the horizon map for the big dunes (kilometre reach) and a
+  // short march over the small ones, eight steps at fixed distances from 1 to 66 m, fading out 5 to 12 km from
+  // the eye. (The distances were dithered per pixel until 2026-12-02: with no temporal filter to average it,
+  // the dither drew a fine hatching along the far edge of every small dune's shadow at a low sun.)
   const terrainLit = opts.farShadow ? Fn(() => {
     const xz = vWorldXZ;
     const viewD = length(cameraPosition.sub(positionWorld));
@@ -1064,11 +1074,10 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
         const gainHere = texture(macroMTex, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0).y.mul(uDetailGain);
         If(viewD.lessThan(12000.0).and(gainHere.greaterThan(0.01)), () => {
           const hl = max(length(uSun.xz), 1e-3), dir = uSun.xz.div(hl), rise = uSun.y.div(hl);
-          const dither = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
           const m0 = texture(horizA, uvOf(xz, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
           const d0 = texture(detailMTex, uvOf(xz, uDetailOrig, uDetailCell, detail.N)).level(0.0).x.mul(uDetailRng).add(uDetailMin);
           const h0 = m0.add(gainHere.mul(d0));
-          const near = float(0).toVar(), t = float(0.75).mul(pow(float(1.82), dither)).toVar();
+          const near = float(0).toVar(), t = float(1.0).toVar();
           Loop(8, () => {
             const q = xz.add(dir.mul(t));
             const mQ = texture(horizA, uvOf(q, uMacroOrig, uMacroCell, macro.N)).level(0.0).z;
@@ -1158,8 +1167,8 @@ export function createDuneTerrain({ renderer, macro, detail = null, options = {}
   // Build 4 frustum-cullable quadrant geometries for L=0 (solid) and L>=1 (hollow core -> Early-Z, zero discard).
   const innerCore = Math.max(0, (HALF >> 1) - 2);
   const quadDefs = [[-HALF, 0, -HALF, 0], [0, HALF, -HALF, 0], [-HALF, 0, 0, HALF], [0, HALF, 0, HALF]];
-  const solidQuads = quadDefs.map(([a, b, c, d]) => buildQuadGeo(a, b, c, d, false, 0));
-  const hollowQuads = quadDefs.map(([a, b, c, d]) => buildQuadGeo(a, b, c, d, true, innerCore));
+  const solidQuads = quadDefs.map(([a, b, c, d]) => buildQuadGeo(a, b, c, d, false, 0, splitFlip));
+  const hollowQuads = quadDefs.map(([a, b, c, d]) => buildQuadGeo(a, b, c, d, true, innerCore, splitFlip));
   const allQuads = [...solidQuads, ...hollowQuads];
   const updateQuadBounds = () => {
     const [mn, mx] = fieldMinMax(curMacro);
