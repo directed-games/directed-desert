@@ -98,5 +98,8 @@
     "directed-lighting": "github:directed-games/directed-lighting#c4dde8983de87a2554ad743e52aecf7baba29b7b",
     "esbuild": "^0.28.2",
     "three": "0.187.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }
