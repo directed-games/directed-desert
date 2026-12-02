@@ -25,7 +25,7 @@ His reason: Tuareg wear the tagelmust because of sun, heat, and sand on the wind
 
 ## Optimisation for whoever integrates this
 
-- [ ] 6. **Sun-shadow map for the dunes.** The terrain finds its own shadows by stepping across the heightfield toward the sun in each pixel (`farShadow` in `three/dunes-three.js`). That is self-contained and works with any lighting kit, but a stride can step over a thin crest (bright specks inside shadows at low sun) and it costs about 30 height lookups per pixel. The better way, if your project can spare a small GPU pass whenever the sun moves: compute once per sun position, for every texel of the macro heightfield, how high the shadow of everything up-sun reaches (`S(x) = max over t of H(x + sunDir*t) - sunRise*t`; ten doubling passes over a 1024x1024 float target do it exactly), then test `S > height` with one lookup per pixel. It needs only the sun direction the terrain already receives through `setSun`, so it does not depend on the lighting kit; it was left out of the drop-in because it needs a render pass of its own and a float render target. Keep the short local march for the small dunes.
+- [x] 6. **Sun-shadow map for the dunes.** Implemented as the jump-flood horizon map (`horizA`/`horizB`, `1 + log2(N)` compute passes in `three/dunes-three.js`, 1 hardware-bilinear lookup per pixel for big dunes + 8-step local detail march for small dunes), paced by ground shadow travel (`7a2aa39`, merged `4d10d79`).
 
 ## Open after the 2026-12-01 pass
 
@@ -45,7 +45,9 @@ Look differences from the tag `baseline-pre-perf` (details, measurements and rep
 - [x] Low sun, far view: crest shadows showed as rows of dark dashes. Cause: the demo's mesh had gone from `grid 512, levels 11` to `grid 256, levels 12`; restored (`7c0e4ef`).
 - [x] Volumetric fog and god rays: the owner chose on. On by default again, with `options.volumetrics` on the directed kit and a Fog + god rays button in the demo. They cost about 1.8 ms looking into a low sun and nothing measurable otherwise.
 - [ ] Shadows slider does nothing under the basic lighting kit.
-- [ ] `contact` in the shadow presets is a no-op (the kit needs `ao` on and an occlusion scene); say so in the preset or drop it.
+- [x] `contact` in the shadow presets set to `'off'` in `high`, `super`, and `super-duper` (`7a2aa39`, merged `4d10d79`; eliminates 3 empty-scene full-res passes activated by the `directed-lighting` bump).
+- [x] Phase 1 CPU/upload perf pass (`7a2aa39`) & live **Heat haze: ON/OFF** toggle (`ab6be6d`, `?haze=0`, merged `4d10d79`): `m.visible = count > 0` + `addUpdateRange` cuts peak per-frame buffer uploads `27.3 MB -> <0.63 MB`, `trailTex` dirty-row `writeTexture` (`576 KB -> 34 KB`), and shadow-travel-paced `bakeHorizon()`.
+- [x] Flicker & LOD polish (`14ed710`–`31b6e8c`): brink-aligned mesh diagonal (`splitFlip`), dither-free small-dune march, steady 5×5 tent shadow filter (`lighting/shadow-filter.js`), far-twig `alphaToCoverage` anti-shimmer, and consistent plant shapes across LOD 0–2.
 - [x] Types: `count` on the scatter add-ons now means drawn, not placed. (The README never described `count`.)
 
 ## Sand lifts from Codevember 2026 day 19 (2026-12-02)
@@ -55,4 +57,5 @@ Look differences from the tag `baseline-pre-perf` (details, measurements and rep
 - [x] Demo control window in the directed-lighting panel's style, with a (?) note on every control and a day that runs by itself and can be stopped (owner, 2026-12-02).
 - [ ] Clumps: built, off by default (demo slider "Sand clumps", `clumps=`). The owner compares it with the locked look and decides the default.
 - [ ] Statistical grain: only if clumps and glints leave the close range too clean; test under 4x MSAA first.
-- [ ] Lighting-kit follow-ups from the same study are Antigravity's (`.cache/study-antigravity-20261202-111000.md`), waiting on the owner's go-ahead: sun colour and strength from the physical sky, the screen-space light fixes, motion vectors for the terrain rings (then re-test temporal antialiasing), the meter's two missing ideas.
+- [x] Lighting-kit follow-ups from the same study (`directed-lighting` `bc53bef` / `0a4082a` / `c4dde89`, pinned in `813515f`): physical air-mass sun (`sunModel`), decoupled `SSSNode`, SSGI/VXGI clamping + cosine AO + direct-sun mask, `createWorldVelocity()` + `WorldVelocitySelectorNode`, TRAA before bloom, depth-weighted exposure meter + highlight headroom cap, unified `setWind()` + `setSandstorm()`.
+- [ ] Re-test TRAA vs 4× MSAA in `directed-desert` after tagging terrain clipmap rings (`userData.worldVelocity = 'still'`) and scatter (`dune-wind` is already tagged `'zero'`).
