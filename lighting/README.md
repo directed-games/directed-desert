@@ -28,14 +28,17 @@ export function createLighting({ renderer, scene, camera, options }) -> {
   setWind(dir, strength),// optional: one wind for the kit's own dust and haze; degrees as the terrain's windDir, 0 calm to 1 strong and over
   canStorm,              // optional boolean: true when setSandstorm does something
   setSandstorm(amount),  // optional: 0 clear air to 1 a full sandstorm (thick tan air, a pale dim sun)
+  setHeatHaze(amount),   // optional: 0 off to 1, the heat shimmer near the horizon by day
+  shadowQuality,         // optional: the shadow tier in force, 'off' to 'super-duper'
+  shadowPreset,          // optional: that tier's budgets for rocks, bushes, trees and grass (pass each to the add-on's setShadowQuality)
   update(dt, target),    // once per frame after the camera moved; target = point the sun shadow centres on
   render(),              // draws the frame, in place of renderer.render(scene, camera)
   dispose(),             // removes everything the kit added and restores what it changed
 }
 ```
 
-`options` is `{ hour?: number, look?: string }`. A kit may ignore `look`. A kit may add its own fields
-(the `directed` kit exposes its `rig`).
+`options` is `{ hour?, look?, shadowQuality?, steadyShadows? }`. A kit may ignore all but `hour`, and may add
+its own fields (the `directed` kit exposes its `rig`).
 
 ## Using one
 
@@ -83,13 +86,14 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
 
 The `directed` kit takes two extra options: `settings` (the kit's graphics settings by key and option id,
 for example `{ aa: 'temporal-traa' }`) and any other `createDirectedLighting` option. Its defaults differ from the kit's in several places, each with the reason in a comment in `lighting/directed.js`:
-multisampled + FXAA anti-aliasing (the kit's temporal AA makes the dune skyline flicker), a 300 m
-three-cascade sun shadow map, halved sky fill, no vignette, no dust motes, no lens flare, and a shrunken
-moon disc.
+4x MSAA (the kit's temporal AA makes the dune skyline flicker), sun shadows by `shadowQuality` (six tiers,
+`off` to `super-duper`; the default `super` is four 4096 cascades to 300 m), light pools switched off, halved
+sky fill, no vignette, no dust motes, no lens flare, and a shrunken moon disc.
 
 Rules for a kit: do not set `lightsNode` on the terrain material, do not merge the terrain into a
 static shadow proxy (it is vertex-displaced, so a proxy would be flat), and leave the terrain's shadow
-flags alone (only the three nearest clipmap rings cast).
+flags alone (no ring casts into the shadow map: the dunes shadow themselves, and objects through
+`terrain.applyDuneShadow`, from the heightfield).
 
 ## Night and heat haze (directed kit)
 

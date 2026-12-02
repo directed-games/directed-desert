@@ -48,7 +48,7 @@ export interface DuneTerrainOptions {
   levels?: number;
   /** Quads per ring side, a power of two (default 128). */
   grid?: number;
-  /** March the macro heightfield toward the sun for long dune shadows (default true). Needs setSun(). */
+  /** Dune shadows cast from the heightfield toward the sun: a horizon map for the big dunes, a short march for the small ones (default true). Needs setSun(). */
   farShadow?: boolean;
   /** Shadow edges widen by this fraction per metre from the eye (default 0.0015). */
   shadowSoften?: number;
@@ -92,6 +92,21 @@ export interface DuneTerrainOptions {
   bedrockColor?: DuneColor;
 }
 
+/** A pool of low banks of wind-blown sand for things that stand on the terrain; the scatter add-ons use it. */
+export interface DuneSandMounds {
+  /** Add it to your own group and leave it at the origin. */
+  mesh: THREE.InstancedMesh;
+  /** Unit xz the wind blows toward: a bank is longer on that side. */
+  wind: [number, number];
+  /** Start a new list of banks. */
+  begin(): void;
+  /** One bank of radius r at (x, z). turn: radians about the vertical; nrm: the ground normal there. */
+  add(x: number, z: number, r: number, turn: number, nrm?: [number, number, number] | null): void;
+  /** Upload the list (only what is drawn). */
+  end(): void;
+  dispose(): void;
+}
+
 export interface DuneTerrain {
   mesh: THREE.Group;
   material: THREE.MeshStandardNodeMaterial;
@@ -123,6 +138,8 @@ export interface DuneTerrain {
   shadowNode: unknown;
   /** Scales the sun's light on a material by a factor node (the dune shadow), once per pixel. glintNode, if given, is added as light reflected from the sun, so every shadow cuts it. */
   applyDuneShadow(material: THREE.MeshStandardNodeMaterial, factorNode: unknown, glintNode?: unknown): void;
+  /** Sand banked round rocks and plants: at most cap banks, each as high as ratio times its radius, in the sand's colour, following the ground under them and taking the dune shadow. With options.trail the walker's prints carry on over them. */
+  sandMounds(cap: number, ratio: number): DuneSandMounds;
   /** Wind direction in degrees (the direction the sand moves toward), as used for ripples and sand banks. */
   windDir: number;
   update(camera: THREE.Camera): void;

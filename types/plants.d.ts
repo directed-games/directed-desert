@@ -23,22 +23,26 @@ export interface DuneGrassOptions {
   dryColor?: THREE.ColorRepresentation;
   /** Sway strength (default 1, 0 holds the grass still). */
   wind?: number;
-  /** Darkness of the ground shadow, 0..1 (default 0.5). */
-  shadow?: number;
   /** How much grass: 0 none, 1 the default scatter, 2 dense (default 1). */
   amount?: number;
-  /** Tufts cast real shadows through the scene shadow map (default true); the decal then keeps only the contact shadow. */
+  /** Share of spots round the edge of a bare pan that grow a tuft, against density (default 0.5). */
+  fringe?: number;
+  /** A low bank of sand at the foot of the bigger clumps (default true). */
+  mounds?: boolean;
+  /** Scale of those banks, 0..1.2 (default 1). Also setSandSkirts. */
+  sandSkirts?: number;
+  /** Tufts cast shadows through the scene shadow map (default true). */
   castShadow?: boolean;
 }
 
 export interface DuneGrass {
-  /** Group holding the tuft variants and their ground-shadow decals. */
+  /** Group holding the clump kinds at each level of detail, and their sand banks. */
   mesh: THREE.Group;
   /** Instances drawn this frame, after culling and levels of detail (not the number placed). */
   readonly count: number;
-  /** Unit vector toward the sun: sets the direction and length of the ground shadows. */
+  /** Does nothing: no part of the grass follows the sun. Kept so a host can call it on every add-on alike. */
   setSun(direction: THREE.Vector3): void;
-  /** Call once per frame; re-scatters only when the camera has moved one spacing. */
+  /** Call once per frame; the scatter is redone only when the camera has moved or turned enough. */
   update(camera: THREE.Camera): void;
   /** Forces a re-scatter on the next update (after the terrain's heights change). */
   refresh(): void;

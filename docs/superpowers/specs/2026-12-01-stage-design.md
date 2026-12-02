@@ -148,8 +148,8 @@ is added to `files` and `exports` in `package.json`.
   renders only. Photos are referenced by path, never copied into the repo.
 - It also saves the top-down hillshade of the four presets as one image, as the shape yardstick for
   the next pieces.
-- The owner's 15 reference photos are in a folder on their machine (`C:\Users\jgreb\Desktop\desert` at
-  the time of writing); pass it with `--refs`. Five starting shots, each paired with one photo by file
+- The owner's 15 reference photos are in a folder on their machine, outside the repo; pass it
+  with `--refs`. Five starting shots, each paired with one photo by file
   name:
   - wide dune sea at golden hour: `tent-n-dune_390982910_o.jpg`
   - midday slip face close-up: `Screenshot 2026-12-01 114709.png`

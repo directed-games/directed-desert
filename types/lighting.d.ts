@@ -47,6 +47,10 @@ export interface Lighting {
   dispose(): void;
   /** Kit-specific handle (the directed kit exposes its directed-lighting rig). */
   rig?: unknown;
+  /** Optional: the shadow tier in force (directed kit). */
+  shadowQuality?: ShadowQuality;
+  /** Optional: that tier's shadow-casting budgets for the scatter add-ons, keyed rocks, bushes, trees and grass: pass each to that add-on's setShadowQuality (directed kit). */
+  shadowPreset?: Record<string, unknown>;
 }
 
 /** Returns a renderer that is already init()-ed with shadow maps enabled. */

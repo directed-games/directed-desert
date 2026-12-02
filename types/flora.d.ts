@@ -66,5 +66,5 @@ export interface DuneFlora {
 
 /** Twiggy desert shrubs in stands on thin sand and the floor between the dunes. */
 export function createDuneBushes(args: { terrain: DuneTerrain; options?: DuneFloraOptions }): DuneFlora;
-/** Dead, leafless trees standing far apart on the bare floor. */
+/** Trees standing far apart on the bare floor: dead, leafless ones and a tamarisk whose two trunks twine round each other. */
 export function createDuneTrees(args: { terrain: DuneTerrain; options?: DuneFloraOptions }): DuneFlora;

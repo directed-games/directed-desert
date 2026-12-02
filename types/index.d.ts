@@ -24,6 +24,8 @@ export interface BakeOptions {
   windCycle?: number;
   sandDepth?: number;
   supplyMask?: Float32Array | null;
+  /** [frequency, min, max] for makeNoiseMask: builds a supplyMask from the seed when none is given (the barchan preset uses it). */
+  supplyNoise?: [number, number, number] | null;
   stabilityMask?: Float32Array | null;
   flatMask?: Float32Array | null;
   flatHeight?: number;

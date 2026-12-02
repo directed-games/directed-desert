@@ -1,9 +1,27 @@
 {
   "name": "directed-desert",
   "version": "0.1.0",
-  "description": "Dependency-free WebGPU desert dune terrain generator (FFT spectral seed + continuum dune physics) with a Three.js WebGPU/TSL adapter.",
+  "description": "WebGPU desert for three.js: dune fields baked from wind physics (dependency-free core), a TSL clipmap terrain, wind, rocks, plants and lighting kits.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/directed-games/directed-desert.git"
+  },
+  "homepage": "https://github.com/directed-games/directed-desert#readme",
+  "bugs": {
+    "url": "https://github.com/directed-games/directed-desert/issues"
+  },
+  "keywords": [
+    "webgpu",
+    "threejs",
+    "tsl",
+    "terrain",
+    "dunes",
+    "desert",
+    "procedural",
+    "clipmap"
+  ],
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
@@ -53,7 +71,8 @@
     "lighting",
     "types",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "INTEGRATION.md"
   ],
   "scripts": {
     "size": "node tools/size.mjs",

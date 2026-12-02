@@ -54,7 +54,7 @@ function buildTuft(blades, seed, habit, kind = {}, lod = 0) {
 
 export function createDuneGrass({ terrain, options = {} }) {
   const o = { radius: 170, spacing: 5, density: 0.55, patchSize: 90, cover: 0.42, maxSlope: 14, seed: 7, blades: 260,
-    baseColor: 0x8c7a48, tipColor: 0x7f8a52, dryColor: 0xbfa772, fringe: 0.5, mounds: true, wind: 1, shadow: 0.62, castShadow: true, amount: 1, ...options };
+    baseColor: 0x8c7a48, tipColor: 0x7f8a52, dryColor: 0xbfa772, fringe: 0.5, mounds: true, wind: 1, castShadow: true, amount: 1, ...options };
   const side = Math.ceil((2 * o.radius) / o.spacing) + 1, cap = side * side;
   const KINDS = [
     [0.6, 0, {}], [0.85, 0.33, {}], [1.1, 0.67, {}], [1.35, 1, {}],
@@ -64,7 +64,6 @@ export function createDuneGrass({ terrain, options = {} }) {
   ];
   const VARIANTS = KINDS.length;
   const uWind = uniform(o.wind), uBase = uniform(new THREE.Color(o.baseColor)), uTip = uniform(new THREE.Color(o.tipColor)), uDry = uniform(new THREE.Color(o.dryColor));
-  const uSun = uniform(new THREE.Vector3(0.4, 0.8, 0.4).normalize());
 
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
   mat.colorNode = Fn(() => {
@@ -244,7 +243,7 @@ export function createDuneGrass({ terrain, options = {} }) {
   return {
     mesh: group, update, setShadowQuality, setSandSkirts,
     get count() { return total; },
-    setSun(dir) { uSun.value.copy(dir).normalize(); },
+    setSun() {}, // no part of the grass follows the sun (its ground-shadow decals are gone); kept so hosts can call it on every add-on
     refresh() { tileCache.clear(); lastX = NaN; },
     setWind(v) { uWind.value = v; },
     setAmount(a) { o.amount = Math.max(0, a); tileCache.clear(); lastX = NaN; },
