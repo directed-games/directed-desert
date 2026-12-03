@@ -151,6 +151,7 @@ import { createDuneWind } from '../three/dune-wind.js';
 import { createDuneRocks } from '../three/dune-rocks.js';
 import { createDuneBushes, createDuneTrees } from '../three/dune-flora.js';
 import { createFootprints } from '../three/dune-tracks.js';
+import { warmRender } from '../three/dune-warmup.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
@@ -303,6 +304,7 @@ const rebuildLighting = () => {
   terrain?.setSun(lighting.sunDirection, lighting.sunColor, lighting.dark ?? 0);
   grass?.setSun(lighting.sunDirection);
   trees?.setSun?.(lighting.sunDirection);
+  warmFrames = WARM; // a new rig has new shadow passes, and every caster's shaders compile again for them
 };
 shadowEl.addEventListener('change', () => {
   shadowIdx = Number(shadowEl.value);
@@ -452,7 +454,7 @@ async function buildWorld() {
   body.y = terrain.heightAt(body.x, body.z) ?? 0;
   loading('Compiling shaders…', 92);
   window.__DEMO_READY = false;
-  readyFrames = 0;
+  readyFrames = 0; warmFrames = WARM;
 }
 
 // Re-bake requests made while a bake is running collapse into one follow-up bake.
@@ -595,7 +597,10 @@ const toggleHud = () => { hudEl.hidden = !hudEl.hidden; gearBtn.setAttribute('ar
 gearBtn.addEventListener('click', () => { toggleHud(); gearBtn.blur(); });
 addEventListener('keydown', (e) => { if (e.code === 'F2' && showHud) { e.preventDefault(); toggleHud(); } });
 
-let readyFrames = 0;
+// Frames still to draw with every add-on mesh shown, so that all their shaders compile behind the loading
+// screen instead of in the middle of a walk (three/dune-warmup.js). warm=0 in the URL skips it, for comparing.
+let readyFrames = 0, warmFrames = 0;
+const WARM = params.get('warm') === '0' ? 0 : 4;
 await rebake();
 
 const timer = new THREE.Timer();
@@ -651,7 +656,8 @@ renderer.setAnimationLoop(() => {
   grass?.setSun(lighting.sunDirection);
   trees?.setSun?.(lighting.sunDirection);
   wind?.setSun(lighting.sunDirection, lighting.sunColor);
-  lighting.render();
+  if (warmFrames > 0) { warmFrames--; warmRender([terrain?.mesh, grass?.mesh, rocks?.mesh, bushes?.mesh, trees?.mesh, wind?.mesh, prints?.mesh, horizon?.mesh], () => lighting.render()); }
+  else lighting.render();
 
   frames++; totalFrames++;
   if (totalFrames % 15 === 0) renderer.resolveTimestampsAsync?.(THREE.TimestampQuery.RENDER).then((ms) => { if (Number.isFinite(ms)) gpuMs = ms; }).catch(() => {});

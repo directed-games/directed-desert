@@ -63,6 +63,10 @@
     "./wind": {
       "types": "./types/wind.d.ts",
       "import": "./three/dune-wind.js"
+    },
+    "./warmup": {
+      "types": "./types/warmup.d.ts",
+      "import": "./three/dune-warmup.js"
     }
   },
   "files": [

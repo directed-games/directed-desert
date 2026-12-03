@@ -19,6 +19,7 @@ Contents: [Requirements](#requirements) · [The frame loop](#the-frame-loop) · 
 | `directed-desert/plants`, `/rocks`, `/flora` | grass, rocks, shrubs and trees | three, a terrain |
 | `directed-desert/wind` | blowing sand | three, a terrain |
 | `directed-desert/horizon`, `/tracks` | distant escarpment, footprint decals | three |
+| `directed-desert/warmup` | compiles every add-on's shaders behind the loading screen | none |
 | `directed-desert/lighting/basic` | plain three.js lights, fog and sky colour | three |
 | `directed-desert/lighting/directed` | sky, night, haze, storms, cascaded shadows | three, [directed-lighting](https://github.com/directed-games/directed-lighting) |
 
@@ -44,6 +45,18 @@ wind.step(player.x, player.y, player.z);     // dust at each stride
 
 lighting.render();                           // in place of renderer.render(scene, camera)
 ```
+
+**Compile the shaders before the player walks.** three compiles a mesh's shaders the first time it is drawn, and the add-ons hide whatever has nothing to show, so a level of detail or a kind of rock that first comes into view mid-walk stalls that frame for up to a second (measured on an Apple M1 Max). For the first few frames, behind your loading screen, draw with everything shown:
+
+```js
+import { warmRender } from 'directed-desert/warmup';
+
+const roots = [terrain.mesh, grass.mesh, rocks.mesh, bushes.mesh, trees.mesh, wind.mesh];
+if (warmFrames-- > 0) warmRender(roots, () => lighting.render());   // four frames is enough
+else lighting.render();
+```
+
+Do it again after replacing the lighting rig (new shadow passes compile every caster again).
 
 Cost: no compute runs per frame while the sun stands still. When the sun moves, the dune-shadow horizon map is rebuilt (11 small compute passes for a 1024² macro field), and only once the shadow of the tallest dune would have moved 0.4 m: every frame at a low sun, about once a second at midday in a 12-minute day. The acceptance tests hold the terrain's draw under 2 ms at 1440p; it measures about 0.95 ms on the development machine.
 
