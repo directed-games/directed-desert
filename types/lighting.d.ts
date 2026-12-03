@@ -11,6 +11,12 @@ export interface LightingOptions {
   shadowQuality?: ShadowQuality | number;
   /** Shadow edges filtered without per-pixel noise (lighting/shadow-filter.js), so shadows do not flicker when the sun or the camera moves. Default true; false gives three's own filter. */
   steadyShadows?: boolean;
+  /**
+   * Directed kit: overrides for its night settings (NIGHT in lighting/directed.js). `handover` is the hours over
+   * which the sun fades to nothing before it sets and the moon rises from nothing after (and the reverse at
+   * dawn), so the one light changes sides while it is dark; default 0.25, 0 gives the kit's instant switch.
+   */
+  night?: { handover?: number; moonFloor?: number; moonGain?: number; twilight?: number; sky?: number; [key: string]: unknown };
 }
 
 /** The contract every lighting kit in lighting/ implements. See lighting/README.md. */

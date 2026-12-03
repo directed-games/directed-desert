@@ -136,6 +136,19 @@ export const NIGHT = {
   // the least the moon may be while it is the light; twilight is how much extra sky light fills the ground
   // round sunset and sunrise, when the sun is too low to light flat sand.
   moonFloor: 0.62, twilight: 2.2,
+  // The handover. The kit has one directional light and moves it from the sun to the moon the moment the sun
+  // crosses the horizon (and back at sunrise), while both are still strong: measured, the sun at 1.09 due west
+  // became the moon at 0.93 high in the opposite sky in one frame, and 648,000 of 921,600 pixels changed (every
+  // shadow swapped sides). A single light can only change direction unseen while it is dark, so the sun fades
+  // to nothing over this many hours before it sets and the moon rises from nothing over as many after (the
+  // reverse at dawn); for that while the ground is lit by the sky alone and there are no cast shadows, as at a
+  // real dusk. 0 gives the kit's switch back.
+  // The sky changed in that same frame, from a sunset sky to the night sky. A kit with sky.setTwilight (from
+  // directed-lighting 255c958) carries it across itself: its sky stays lit by the sun below the horizon while
+  // the night sky comes up. An older kit cannot, and its sky light on the ground falls to 0.43 of what it was
+  // at the switch (ground brightness 77 to 33, measured with the light at zero on both sides); handoverFill is
+  // the extra sky light that fills that gap while the moon comes up, used only with such a kit.
+  handover: 0.25, handoverFill: 1.9,
 };
 
 // Sky fill relative to the kit's default. Clear desert air gives hard light: shadowed dune faces in the
@@ -205,7 +218,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   // the kit's sky shader (hiding it would also dim the sky), so cover it: an additive glow, brighter than the
   // disc at its centre and wider than it, far beyond the terrain so dunes still occlude it.
   let glare = null;
-  const uNight = uniform(0), uMoonR = uniform(night.moonSize / 12);
+  const uNight = uniform(0), uMoonR = uniform(night.moonSize / 12), uGlow = uniform(1);
   if (look !== 'none') {
     const gm = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     gm.outputNode = Fn(() => {
@@ -218,7 +231,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
       const seas = sin(q.x.mul(2.3).add(1.1)).mul(sin(q.y.mul(2.9).sub(q.x.mul(1.2)).add(0.4))).add(sin(q.x.mul(5.1).sub(q.y.mul(3.7))).mul(0.4));
       const disc = smoothstep(1.0, 0.94, m).mul(mix(float(0.62), float(1.0), sqrt(float(1.0).sub(m.mul(m)).max(0.0)))).mul(smoothstep(-0.9, 0.5, seas).mul(0.32).add(0.68));
       const moon = vec3(0.9, 0.94, 1.0).mul(disc.mul(1.5).add(exp(r.mul(-16.0)).mul(0.22)).add(exp(m.mul(m).mul(-0.12)).mul(0.1)));
-      return vec4(mix(vec2(1.0, 0.93).xxy.mul(core.add(halo)), moon, uNight), 1.0);
+      return vec4(mix(vec2(1.0, 0.93).xxy.mul(core.add(halo)), moon, uNight).mul(uGlow), 1.0);
     })();
     glare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), gm);
     glare.name = 'directed-desert-sun-glare';
@@ -240,17 +253,29 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
   const ma = THREE.MathUtils.degToRad(M0.azimuth), me = THREE.MathUtils.degToRad(M0.elevation);
   const moonDir = new THREE.Vector3(Math.sin(ma) * Math.cos(me), Math.sin(me), -Math.cos(ma) * Math.cos(me)).normalize();
   let isNight = false, boosted = NaN, skyBase = 1, skySet = NaN;
+  const SUNRISE = options.config?.sunrise ?? 6, SUNSET = options.config?.sunset ?? 18;
+  const kitTwilight = typeof rig.sky.setTwilight === 'function';
   // How far into the night it is (0 day, 1 night): the stars start as the sun sets and are all out an hour later,
   // and fade the same way before sunrise. A sandstorm (storm, 0 to 1, from setSandstorm) hides the stars, dims the
   // moonlight and warms it toward the colour of the air: without that a full storm at night had a clear starry
   // sky and a cold grey floor under tan air.
   const sm = (a, b2, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b2 - a))); return t * t * (3 - 2 * t); };
   const darkAt = () => { const h = ((rig.daylight.hour % 24) + 24) % 24; return h < 12 ? 1 - sm(4.9, 6.1, h) : sm(17.7, 19.0, h); };
-  let storm = 0, moonBase = 0;
+  let storm = 0, kitLight = 0;
+  // How much of its strength the light has, 0 to 1: nothing at sunset and sunrise, when it changes sides.
+  const handover = () => {
+    const w = night.handover;
+    if (!(w > 0) || look === 'none') return 1;
+    const h = ((rig.daylight.hour % 24) + 24) % 24;
+    if (isNight) return h < 12 ? 1 - sm(SUNRISE - w, SUNRISE, h) : sm(SUNSET, SUNSET + w, h);
+    return h < 12 ? sm(SUNRISE, SUNRISE + w, h) : 1 - sm(SUNSET - w, SUNSET, h);
+  };
   const AMBER = new THREE.Color(1.0, 0.72, 0.5), warmed = new THREE.Color(-1, -1, -1);
   const moonlight = () => {
     isNight = look !== 'none' && rig.sky.sunDir.dot(moonDir) > 0.9995;
     uNight.value = isNight ? 1 : 0;
+    const fade = handover();
+    uGlow.value = fade;
     const g = rig.sky.uniforms && rig.sky.uniforms.gain;
     if (g) { if (g.value !== skySet) skyBase = g.value; skySet = g.value = skyBase * (1 + (night.sky - 1) * (rig.sky.uniforms.stars ? darkAt() : isNight ? 1 : 0)); }
     const s = rig.sky.sun;
@@ -264,8 +289,10 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     if (isNight && s) {
       const k = 0.6 * storm, c = night.moonColor;
       s.color.setRGB(c[0] + (0.8 - c[0]) * k, c[1] + (0.62 - c[1]) * k, c[2] + (0.45 - c[2]) * k);
-      if (s.intensity !== boosted) moonBase = s.intensity; // the kit has written a new value
-      const want = Math.max(moonBase, night.moonFloor) * night.moonGain * (1 - 0.7 * storm);
+    }
+    if (s && look !== 'none') {
+      if (s.intensity !== boosted) kitLight = s.intensity; // the kit has written a new value
+      const want = (isNight ? Math.max(kitLight, night.moonFloor) * night.moonGain * (1 - 0.7 * storm) : kitLight) * fade;
       if (s.intensity !== want) boosted = s.intensity = want;
     }
   };
@@ -345,7 +372,7 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     if (u && u.stars) u.stars.value = darkAt() * (1 - storm) ** 3;
     // Twilight fill: a bell round sunset and one round sunrise.
     const tw = h < 12 ? sm(4.6, 5.5, h) * (1 - sm(5.9, 6.6, h)) : sm(17.4, 18.1, h) * (1 - sm(18.8, 19.8, h));
-    scene.environmentIntensity = fill0 * fill * (1 + night.twilight * tw);
+    scene.environmentIntensity = fill0 * fill * (1 + night.twilight * tw) * (1 + (isNight && !kitTwilight ? night.handoverFill * (1 - handover()) : 0));
   };
 
   const fill0 = scene.environmentIntensity;
