@@ -132,6 +132,7 @@
   <label class="slider"><span>Wind<span class="q" tabindex="0" data-tip="How hard the wind blows. Sand streams off the dune crests as a thin, drifting veil that glows when the sun is behind it: at a breeze only the tall crests smoke, and only as gusts pass; in a strong wind every crest does, the small dunes too; a gale lays a haze of sand over the lee slopes; past a gale the air itself fills with sand, the far dunes go, and at the far right it is a full sandstorm with a pale, dim sun (the directed lighting kit only). From a strong wind up the sand also streams along the ground in pale winding streamers, clearest at a low angle and gone in the shelter behind each crest. Each step of the walker kicks up a faint puff of dust that drifts off downwind. Grass, shrubs and trees sway more with it, and footprints fill in sooner: the walker&#39;s trail lasts a minute or two up to a strong wind, under a minute in a gale, a few seconds in a storm. All the way left is a still day; the demo opens in a strong wind.">?</span></span><input id="wind" type="range" min="0" max="3" step="0.05" value="1" /><output id="windOut">strong</output></label>
 
   <h3>Lighting</h3>
+  <label class="slider"><span>Fidelity<span class="q" tabindex="0" data-tip="One control for speed against look, from Low to Super Duper: how many pixels are drawn, how sharp the shadows are, and how fine the ground mesh is. Super is the full look.">?</span></span><input id="fidelity" type="range" min="0" max="4" step="1" value="3" /><output id="fidelityOut">Super</output></label>
   <label class="slider"><span>Shadows<span class="q" tabindex="0" data-tip="How good the shadows of objects are (the walker, rocks, plants, trees): their sharpness and how far away they are drawn, from Off to Super Duper. The dunes' own shadows are not affected. Changing it rebuilds the lighting. Directed lighting kit only.">?</span></span><input id="shadowQual" type="range" min="0" max="5" step="1" value="4" /><output id="shadowOut">Super</output></label>
   <div class="row"><button type="button" class="quiet" id="volumetrics" data-tip="The haze in the air and the shafts of light round a low sun. They give sunrise and sunset their glow, and cost the most frame time when looking toward a low sun.">Fog + god rays: ON</button></div>
   <div class="row"><button type="button" class="quiet" id="heathaze" data-tip="The heat shimmer and faint mirage pools in the air near the horizon by day. Turning it off removes the horizon ripple immediately. Directed lighting kit only.">Heat haze: ON</button></div>
@@ -152,10 +153,12 @@ import { createDuneRocks } from '../three/dune-rocks.js';
 import { createDuneBushes, createDuneTrees } from '../three/dune-flora.js';
 import { createFootprints } from '../three/dune-tracks.js';
 import { warmRender } from '../three/dune-warmup.js';
+import { FIDELITY, resolveFidelity, fidelity, pixelRatioFor, terrainFor } from '../three/dune-quality.js';
 import { createDuneHorizon } from '../three/dune-horizon.js';
 
 // URL parameters (all optional) make a view reproducible:
 //   preset, mode, seed, lighting=directed|basic, look, hour, color=<hex>, hud=0, grass=0, rocks=0, rockamt=0..5, plantamt=0..5, bushes=0, trees=0, bushamt=0..5, treeamt=0..5, horizon=0, prints=0, walktrail=0 (flat print decals in place of the trail pressed into the sand), clumps=0..2, glints=0..3 and glintsnight=0..3 (by day, at night), wind=0..3 (0 calm, 0.6 a fresh breeze, 1 strong wind and the default, 1.5 a gale, 3 a full sandstorm under the directed kit), day=<minutes for a full day; 0 stopped>, volumetrics=0 (kit fog and god rays off), haze=0 (daytime horizon heat haze off), floor=0, tex=1, terrain=<json>, trail=x,z,x,z..., kit=<json>,
+//   fidelity=low|mid|high|super|super-duper (or 0..4)   the Fidelity slider: pixels drawn, shadows, ground mesh
 //   cam=x,z,yaw,pitch,dist   orbit camera around the player (radians)
 //   view=x,y,z,yaw,pitch,fov free camera; y is metres above the terrain, angles in degrees
 const params = new URLSearchParams(location.search);
@@ -171,7 +174,13 @@ const parseShadow = (v) => {
   const idx = SHADOW_NAMES.indexOf(String(v).trim().toLowerCase().replace(/[\s_]+/g, '-'));
   return idx >= 0 ? idx : 4;
 };
-let shadowIdx = parseShadow(params.get('shadows'));
+// Fidelity: one tier sets the canvas pixels, the lighting (shadows, render scale, anti-aliasing) and the ground
+// mesh (three/dune-quality.js). 'super' is the full look. shadows= in the URL still sets the shadows alone.
+const fidelityEl = $('fidelity'), fidelityOut = $('fidelityOut');
+let tier = resolveFidelity(params.get('fidelity'));
+const showFidelity = (name = tier) => { fidelityEl.value = String(FIDELITY.indexOf(name)); fidelityOut.textContent = fidelity(name).label; };
+showFidelity();
+let shadowIdx = params.has('shadows') ? parseShadow(params.get('shadows')) : SHADOW_NAMES.indexOf(fidelity(tier).lighting.shadowQuality);
 // Sand clumps: grains lying together in patches a few millimetres across, close to the eye (clumps= in the URL;
 // off until the owner has compared it with the locked look). A live uniform: the slider flips it in place.
 const pct = (v) => (v > 0 ? Math.round(v * 100) + '%' : 'off');
@@ -221,8 +230,9 @@ try {
 if (!kit) { kit = await import('../lighting/basic.js'); kitName = 'basic'; fallback = wanted !== 'basic'; }
 
 const renderer = await kit.createRenderer({ trackTimestamp: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-renderer.setSize(innerWidth, innerHeight);
+// The tier caps the pixel ratio and the pixels of the whole canvas, so a larger window is not a slower frame.
+const applyPixels = () => { renderer.setPixelRatio(pixelRatioFor(tier, innerWidth, innerHeight, devicePixelRatio)); renderer.setSize(innerWidth, innerHeight); };
+applyPixels();
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -232,7 +242,10 @@ const camera = new THREE.PerspectiveCamera(view ? view[5] || 65 : 65, innerWidth
 // Volumetric fog and god rays (the warm glow of a low sun): on unless volumetrics=0.
 let volumetricsOn = params.get('volumetrics') !== '0';
 let heatHazeOn = params.get('haze') !== '0';
-const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, ...(heatHazeOn ? {} : { heatHaze: 0 }), ...JSON.parse(params.get('kit') || '{}') };
+const kitUrl = JSON.parse(params.get('kit') || '{}');
+// What the tier asks of the lighting; kit= in the URL wins over it.
+const tierLight = () => { const l = fidelity(tier).lighting; return { renderScale: kitUrl.renderScale ?? l.renderScale, settings: kitUrl.settings ?? l.settings }; };
+const lightOpts = { shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, ...(heatHazeOn ? {} : { heatHaze: 0 }), ...kitUrl, ...tierLight() };
 if (params.has('hour')) lightOpts.hour = Number(params.get('hour'));
 if (params.get('look')) lightOpts.look = params.get('look');
 let lighting;
@@ -295,7 +308,7 @@ const rebuildLighting = () => {
   const curHour = lighting.hour;
   const wasEnabled = lighting.rig ? lighting.rig.enabled : true;
   lighting.dispose();
-  const nextOpts = { ...lightOpts, shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, heatHaze: heatHazeOn ? 1 : 0, hour: curHour };
+  const nextOpts = { ...lightOpts, ...tierLight(), shadowQuality: SHADOW_NAMES[shadowIdx], volumetrics: volumetricsOn, heatHaze: heatHazeOn ? 1 : 0, hour: curHour };
   lighting = kit.createLighting({ renderer, scene, camera, options: nextOpts });
   if (lighting.rig && !wasEnabled) lighting.rig.setEnabled(false);
   lighting.setDayMinutes?.(dayMinutes);
@@ -312,6 +325,22 @@ shadowEl.addEventListener('change', () => {
   rebuildLighting();
   applyObjectShadows();
 });
+// A new tier: the canvas at once, the lighting rebuilt (as for the Shadows slider, which moves to the tier's
+// value), and the terrain built again only if the tier wants a different mesh. The dunes are not baked again.
+const setFidelity = (name) => {
+  tier = resolveFidelity(name);
+  showFidelity();
+  applyPixels();
+  shadowIdx = SHADOW_NAMES.indexOf(fidelity(tier).lighting.shadowQuality);
+  shadowEl.value = String(shadowIdx);
+  shadowOut.textContent = SHADOW_LABELS[shadowIdx];
+  rebuildLighting();
+  applyObjectShadows();
+  const want = meshFull && terrainFor(tier, meshFull);
+  return baking || !want || want.grid !== meshInUse.grid || want.levels !== meshInUse.levels ? rebake() : Promise.resolve();
+};
+fidelityEl.addEventListener('input', () => showFidelity(FIDELITY[Number(fidelityEl.value)]));
+fidelityEl.addEventListener('change', () => setFidelity(Number(fidelityEl.value)));
 // Fog + god rays on/off. Only the directed kit has them; under the basic kit the button is hidden.
 const volBtn = $('volumetrics');
 const showVolumetrics = () => { volBtn.textContent = `Fog + god rays: ${volumetricsOn ? 'ON' : 'OFF'}`; volBtn.classList.toggle('active', volumetricsOn); volBtn.style.display = kitName === 'directed' ? '' : 'none'; shadowEl.disabled = kitName !== 'directed'; };
@@ -402,19 +431,27 @@ async function buildWorld() {
   const presetName = presetEl.value, mode = modeEl.value, seed = Number(seedEl.value) || 1;
   const device = renderer.backend.device, fast = mode === 'fast' ? { amplitude: 0.12 } : {};
   let field, detail = null, windDir, levels = 7, grid = 128, detailGain = 1, baseCell = 0.5;
+  // A change of fidelity tier rebuilds the terrain mesh, not the dunes: the last bake is kept and used again
+  // while preset, mode and seed are the same. The Re-bake button bakes afresh.
+  const bakeKey = JSON.stringify([presetName, mode, seed, params.get('macro'), params.get('detail')]);
+  const kept = baked && baked.key === bakeKey ? baked : null;
   if (presetName === 'erg') {
     // A sand sea at two scales: a 4 km tile of ~480 m barchanoid ridges over patchy sand supply, with a tiling
     // 512 m layer of ~40 m dunes riding on the windward slopes.
     windDir = 70;
-    field = await bakeDunes({ ...ERG.macro, ...JSON.parse(params.get('macro') || '{}'), mode, seed, device, ...fast });
-    detail = await bakeDunes({ ...ERG.detail, ...JSON.parse(params.get('detail') || '{}'), mode, seed: seed + 1, device, ...fast });
+    field = kept ? kept.field : await bakeDunes({ ...ERG.macro, ...JSON.parse(params.get('macro') || '{}'), mode, seed, device, ...fast });
+    detail = kept ? kept.detail : await bakeDunes({ ...ERG.detail, ...JSON.parse(params.get('detail') || '{}'), mode, seed: seed + 1, device, ...fast });
     levels = 11; grid = 512; detailGain = ERG.detailGain; baseCell = 1 / 32; // 3 cm cells underfoot: clay plates are real geometry
     lastBakeMs = field.stats.bakeMs + detail.stats.bakeMs;
   } else {
-    field = await bakeDunes({ preset: presetName, N: 512, cellSize: 1, mode, seed, device, ...fast });
+    field = kept ? kept.field : await bakeDunes({ preset: presetName, N: 512, cellSize: 1, mode, seed, device, ...fast });
     windDir = (PRESETS[presetName].winds ?? [{ dir: 0 }])[0].dir;
     lastBakeMs = field.stats.bakeMs;
   }
+  baked = { key: bakeKey, field, detail };
+  const buildTier = tier; // the tier this world is built for (a later choice builds again)
+  meshFull = { grid, levels };
+  ({ grid, levels } = terrainFor(buildTier, meshFull));
   loading('Building terrain…', 72);
   const next = createDuneTerrain({
     renderer, macro: field, detail,
@@ -427,6 +464,7 @@ async function buildWorld() {
   if (terrain) { scene.remove(terrain.mesh); terrain.dispose(); }
   if (grass) { scene.remove(grass.mesh); grass.dispose(); grass = null; }
   terrain = next;
+  meshInUse = { grid, levels };
   const skirtVal = Number($('sandSkirt').value);
   if (wantGrass) { grass = createDuneGrass({ terrain, options: { seed, amount: Number(params.get('plantamt') ?? $('plantAmt').value), sandSkirts: skirtVal } }); scene.add(grass.mesh); }
   window.__DEMO_GRASS = grass;
@@ -458,7 +496,7 @@ async function buildWorld() {
 }
 
 // Re-bake requests made while a bake is running collapse into one follow-up bake.
-let baking = null, queued = false;
+let baking = null, queued = false, baked = null, meshFull = null, meshInUse = null;
 function rebake() {
   window.__DEMO_READY = false;
   if (baking) { queued = true; return baking; }
@@ -489,10 +527,10 @@ renderer.domElement.addEventListener('wheel', (e) => { camDist = Math.max(2.5, M
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
+  applyPixels(); // the tier's pixel budget holds for the new size (and for a new display's pixel ratio)
 });
 
-$('rebake').addEventListener('click', rebake);
+$('rebake').addEventListener('click', () => { baked = null; rebake(); });
 // Drop focus after a pick so WASD goes back to the walker.
 presetEl.addEventListener('change', () => { presetEl.blur(); rebake(); });
 modeEl.addEventListener('change', () => { modeEl.blur(); rebake(); });
@@ -668,7 +706,7 @@ renderer.setAnimationLoop(() => {
     const slopeDeg = Math.acos(Math.min(1, Math.max(-1, nrm[1]))) * 180 / Math.PI;
     const mk = terrain.maskAt(body.x, body.z);
     statsEl.textContent =
-      `Bake: ${lastBakeMs.toFixed(1)} ms | FPS: ${fps.toFixed(0)} | GPU: ${gpuMs.toFixed(2)} ms\n` +
+      `Bake: ${lastBakeMs.toFixed(1)} ms | FPS: ${fps.toFixed(0)} | GPU: ${gpuMs > 0 ? gpuMs.toFixed(2) + ' ms' : 'n/a'} | ${renderer.domElement.width}x${renderer.domElement.height} (${(renderer.domElement.width * renderer.domElement.height / 1e6).toFixed(1)} MP)\n` +
       `Pos: (${body.x.toFixed(1)}, ${body.y.toFixed(2)}, ${body.z.toFixed(1)}) m\n` +
       `Slope: ${slopeDeg.toFixed(1)}° | Slip: ${(mk.slip * 100).toFixed(0)}% | Ripple: ${(mk.ripple * 100).toFixed(0)}%\n` +
       `Lighting: ${kitName}${fallback ? ` (fallback: "${wanted}" unavailable)` : ''}\nCompute/frame: ${dayMinutes > 0 ? 'dune shadows (sun moving)' : '0'}`;
@@ -683,10 +721,11 @@ window.__DEMO = {
   get lighting() { return lighting; },
   get terrain() { return terrain; },
   get wind() { return wind; },
-  rebake,
+  rebake: () => { baked = null; return rebake(); }, // a fresh bake, as before the bake was kept between builds
+  setFidelity,
   state: () => ({
     preset: presetEl.value, mode: modeEl.value, seed: Number(seedEl.value), lighting: kitName, fallback,
-    shadows: SHADOW_NAMES[shadowIdx],
+    shadows: SHADOW_NAMES[shadowIdx], fidelity: tier, canvas: [renderer.domElement.width, renderer.domElement.height], mesh: meshInUse, light: tierLight(),
     terrains: scene.children.filter((c) => c.name === 'dune-clipmap').length, pos: { ...body },
   }),
 };

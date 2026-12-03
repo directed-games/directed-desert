@@ -16,7 +16,9 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Opens a browser on the repo server. Returns { open(route), close(), logs }.
 // open(route) navigates and returns a page handle: { evaluate, waitFor, screenshot, send }.
-export async function launch({ width = 1280, height = 900, headed = false, verbose = false } = {}) {
+// flags: extra Chrome switches (e.g. '--disable-frame-rate-limit', '--disable-gpu-vsync' to measure frame cost
+// with the frame cap off). deviceScaleFactor: the pixel ratio the page sees.
+export async function launch({ width = 1280, height = 900, headed = false, verbose = false, flags = [], deviceScaleFactor = 1 } = {}) {
   const chromeBin = CHROME_PATHS.find((p) => existsSync(p));
   if (!chromeBin) throw new Error('Chrome/Edge not found (set CHROME_PATH)');
   const { server, port } = await startServer(0);
@@ -26,6 +28,7 @@ export async function launch({ width = 1280, height = 900, headed = false, verbo
     `--remote-debugging-port=${dbgPort}`, `--user-data-dir=${userDataDir}`,
     ...(headed ? [] : ['--headless=new']),
     `--window-size=${width},${height}`, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--no-first-run',
+    ...flags,
     'about:blank',
   ], { stdio: 'ignore' });
 
@@ -64,7 +67,7 @@ export async function launch({ width = 1280, height = 900, headed = false, verbo
   });
   await send('Runtime.enable');
   await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
 
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });

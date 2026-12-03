@@ -161,7 +161,7 @@ export async function createRenderer({ trackTimestamp = false, ...options } = {}
 }
 
 export function createLighting({ renderer, scene, camera, options = {} }) {
-  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, volumetrics = true, steadyShadows = true, ...kitOptions } = options;
+  const { hour, look = CLEAR_DESERT, fill = look === 'none' ? 1 : FILL, night: nightOpt, heatHaze = look === 'none' ? 0 : 1, lowSunAmber = 1, shadowQuality: shadowOpt, volumetrics = true, steadyShadows = true, renderScale, ...kitOptions } = options;
   const shadowQuality = resolveShadowQuality(shadowOpt);
   const shadowPreset = SHADOW_PRESETS[shadowQuality];
   const night = { ...NIGHT, ...nightOpt };
@@ -193,7 +193,11 @@ export function createLighting({ renderer, scene, camera, options = {} }) {
     enableDust: false,
     // The host page owns its URL parameters; the kit reads none of them. options.settings carries the kit's
     // graphics settings instead, by key and option id as in its SETTINGS table (e.g. { aa: 'smaa' }).
-    query: new URLSearchParams(Object.entries(settings).map(([k, v]) => [`g.${k}`, v])),
+    // renderScale (0.25 to 1) is the share of the canvas the kit draws before it enlarges the frame with FSR 1;
+    // it is the kit's 'scale', which it reads from this query. Left out, the kit's own value stands (0.67 in
+    // its 'high' preset, which is the look this plugin was tuned at).
+    query: new URLSearchParams([...Object.entries(settings).map(([k, v]) => [`g.${k}`, v]),
+      ...(Number.isFinite(renderScale) ? [['scale', String(Math.min(1, Math.max(0.25, renderScale)))]] : [])]),
     ...(hour != null ? { hour } : {}),
     ...kitOptions,
   });

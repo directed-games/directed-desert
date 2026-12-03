@@ -20,6 +20,7 @@ Contents: [Requirements](#requirements) · [The frame loop](#the-frame-loop) · 
 | `directed-desert/wind` | blowing sand | three, a terrain |
 | `directed-desert/horizon`, `/tracks` | distant escarpment, footprint decals | three |
 | `directed-desert/warmup` | compiles every add-on's shaders behind the loading screen | none |
+| `directed-desert/quality` | fidelity tiers: one setting that trades look for frame rate | none |
 | `directed-desert/lighting/basic` | plain three.js lights, fog and sky colour | three |
 | `directed-desert/lighting/directed` | sky, night, haze, storms, cascaded shadows | three, [directed-lighting](https://github.com/directed-games/directed-lighting) |
 
@@ -57,6 +58,40 @@ else lighting.render();
 ```
 
 Do it again after replacing the lighting rig (new shadow passes compile every caster again).
+
+**Pick a fidelity tier.** The cost of a frame follows the number of pixels drawn, so a game needs one setting that trades look for frame rate. `directed-desert/quality` has five tiers, `low`, `mid`, `high`, `super` and `super-duper`; `super` is the full look and the default. A tier has three parts and you apply all three:
+
+```js
+import { fidelity, pixelRatioFor, terrainFor } from 'directed-desert/quality';
+
+const tier = 'high';                       // from your settings menu
+const q = fidelity(tier);
+
+// 1. Canvas pixels: again on every resize (the tier caps the pixels of the whole canvas).
+const resize = () => {
+  renderer.setPixelRatio(pixelRatioFor(tier, innerWidth, innerHeight, devicePixelRatio));
+  renderer.setSize(innerWidth, innerHeight);
+};
+addEventListener('resize', resize); resize();
+
+// 2. Lighting: shadow quality, render scale (the kit enlarges the frame with FSR 1) and anti-aliasing.
+const lighting = createLighting({ renderer, scene, camera, options: { ...q.lighting } });
+
+// 3. Ground mesh: from the mesh you use at full fidelity.
+const terrain = createDuneTerrain({ renderer, macro, detail, options: { ...terrainFor(tier, { grid: 512, levels: 11 }) } });
+```
+
+The kit fixes its graphics settings when a rig is made, so a new tier means a new rig (`lighting.dispose()`, then `createLighting` at the same hour) and, if `terrainFor` gives a different mesh, a new terrain from the same bake. Neither bakes the dunes again.
+
+| Tier | Render scale | Canvas pixels | Shadows | Anti-aliasing | Ground mesh | Frame time* |
+| --- | --- | --- | --- | --- | --- | --- |
+| `low` | 0.5 | at most 1.5 million | `low` | SMAA | half as fine | 2.9 ms |
+| `mid` | 0.59 | at most 2.5 million | `mid` | 4x MSAA | half as fine | 5.6 ms |
+| `high` | 0.67 | at most 3.3 million | `high` | 4x MSAA | full | 9.8 ms |
+| `super` | 0.67 | pixel ratio up to 1.5 | `super` | 4x MSAA | full | 15.6 ms |
+| `super-duper` | 1 (no upscaling) | pixel ratio up to 2 | `super-duper` | 4x MSAA | full | 27.6 ms |
+
+\* The demo on an Apple M1 Max in Chrome, a 2250 x 1311 window at a pixel ratio of 1.6, on mains power. On battery in macOS Low Power Mode the same frames take about 1.6 times as long. Plants, rocks, wind, fog and haze are the same in every tier: they cost nothing measurable. `node tools/fidelity.mjs measure` prints this table for your machine.
 
 Cost: no compute runs per frame while the sun stands still. When the sun moves, the dune-shadow horizon map is rebuilt (11 small compute passes for a 1024² macro field), and only once the shadow of the tallest dune would have moved 0.4 m: every frame at a low sun, about once a second at midday in a 12-minute day. The acceptance tests hold the terrain's draw under 2 ms at 1440p; it measures about 0.95 ms on the development machine.
 

@@ -9,6 +9,17 @@ export interface LightingOptions {
   look?: string;
   /** Shadow quality tier (directed kit: 'off' | 'low' | 'mid' | 'high' | 'super' | 'super-duper', or 0..5). */
   shadowQuality?: ShadowQuality | number;
+  /**
+   * Directed kit: the share of the canvas the kit draws before it enlarges the frame with FSR 1, 0.25 to 1
+   * (clamped). At 1 there is no upscaling. Left out, the kit's own value stands: 0.67, the look this plugin was
+   * tuned at. The fidelity tiers of `directed-desert/quality` set it.
+   */
+  renderScale?: number;
+  /**
+   * Directed kit: its graphics settings by key and option id, as in the kit's SETTINGS table
+   * (for example `{ aa: 'smaa' }`). They are applied over this plugin's own (4x MSAA and the shadow quality's).
+   */
+  settings?: Record<string, string>;
   /** Shadow edges filtered without per-pixel noise (lighting/shadow-filter.js), so shadows do not flicker when the sun or the camera moves. Default true; false gives three's own filter. */
   steadyShadows?: boolean;
   /**

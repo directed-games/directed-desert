@@ -84,6 +84,7 @@ The two bakes take about 15 to 20 seconds with no cache (measured on an Apple M1
 - **Wind (`directed-desert/wind`)** — `createDuneWind`: a plume of sand off every brink, drawn as a small volume that glows against the sun; sand streaming along the ground in gusts; a puff of dust at each of the walker's steps. One `setStrength`, from calm to gale.
 - **Horizon and decals** — `directed-desert/horizon` (`createDuneHorizon`: a hazy escarpment 11 km out) and `directed-desert/tracks` (`createFootprints`: footprint decals along a path).
 - **Shader warm-up** — `directed-desert/warmup` (`warmRender`): draws the first frames with every add-on mesh shown, so shaders compile behind the loading screen and not as stalls mid-walk.
+- **Fidelity tiers** — `directed-desert/quality` (`fidelity`, `pixelRatioFor`, `terrainFor`): five steps from `low` to `super-duper` that trade look for frame rate (canvas pixels, FSR render scale, shadows, ground mesh). The demo's Fidelity slider uses them (`?fidelity=high`).
 - **Lighting kits (`directed-desert/lighting/*`)** — lighting is a plugin with a [small contract](lighting/README.md), and the terrain never imports one:
   - `lighting/directed` wraps [directed-lighting](https://github.com/directed-games/directed-lighting): physical sky, a day that runs through dusk into a starlit night, heat haze, fog and god rays, sandstorms, six tiers of shadow quality.
   - `lighting/basic` is plain three.js lights and fog.

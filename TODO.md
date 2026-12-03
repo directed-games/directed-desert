@@ -4,7 +4,7 @@ The owner called the project finished on 2026-12-02. Everything on the earlier l
 
 ## Bugs and optimizations
 
-- **A performance slider.** On the owner's Mac the demo runs at about 25-30 fps, too slow for a fast-action, three-quarter over-the-shoulder shooter. Add one control (and a URL parameter) that trades look for frame rate in steps, for example by scaling the pixel ratio (now capped at 1.5), the shadow quality preset, the mesh grid and levels (512 / 11 is part of the locked look, so the lower steps must be opt-in), scatter amounts, glints, fog and god rays, and heat haze. Measure each step on that Mac with the GPU timer, comparing back to back, and keep the top step identical to the locked look.
+- **Fidelity tiers on an older GPU.** The tiers (`directed-desert/quality`, the demo's Fidelity slider) are measured on an Apple M1 Max only. Run `node tools/fidelity.mjs measure` on an older machine (the owner's Windows PC first) and see which tier holds 60 fps there; `low` is far inside its target on the M1 Max (2.9 ms) and may be able to keep more. The lower tiers' looks are the starting values: the owner has the side by side (`node tools/fidelity.mjs shots`) and has not tuned them yet.
 
 ## Open, not planned
 
