@@ -1,6 +1,8 @@
 # `directed-desert`
 
-A WebGPU desert for three.js: dune fields baked from wind physics in a handful of seconds, drawn as a walkable sand sea with kilometre-long dune shadows, ripples, glints, footprints, blowing sand, rocks, grass, shrubs and trees. The dune bake has no dependencies; everything else needs only `three@0.187.x` (`three/webgpu` + `three/tsl`). No textures or models are shipped: every dune, stone and plant is made in code from a seed.
+A WebGPU desert for three.js: dune fields baked from wind physics in about 15 to 20 seconds (once: the result is cached), drawn as a walkable sand sea with kilometre-long dune shadows, ripples, glints, footprints, blowing sand, rocks, grass, shrubs and trees. The dune bake has no dependencies; everything else needs only `three@0.187.x` (`three/webgpu` + `three/tsl`). No textures or models are shipped: every dune, stone and plant is made in code from a seed.
+
+**Live Demo:** [directedgames.com/packages/directed-desert/](https://directedgames.com/packages/directed-desert/) *(requires a WebGPU-capable browser)*
 
 ![A dune sea early in the morning: sunlit crests, troughs still in shadow, an escarpment on the horizon](docs/images/dune-sea.jpg)
 
@@ -57,7 +59,7 @@ renderer.setAnimationLoop(() => {
 });
 ```
 
-The two bakes take a handful of seconds (more on a slower GPU), and `cache: true` keeps them in IndexedDB for the next load. After that the per-frame cost is drawing only. For the sky and haze in the picture, and for dusk, night and sandstorms, swap the import for `directed-desert/lighting/directed`. Wind, plants, rocks, the walker's footprints and your own scanned textures are a few lines each: see [INTEGRATION.md](INTEGRATION.md).
+The two bakes take about 15 to 20 seconds with no cache (measured on an Apple M1 Max), and `cache: true` keeps them in IndexedDB for the next load. After that the per-frame cost is drawing only. For the sky and haze in the picture, and for dusk, night and sandstorms, swap the import for `directed-desert/lighting/directed`. Wind, plants, rocks, the walker's footprints and your own scanned textures are a few lines each: see [INTEGRATION.md](INTEGRATION.md).
 
 ## What's Inside
 
@@ -81,6 +83,7 @@ The two bakes take a handful of seconds (more on a slower GPU), and `cache: true
   - All of them: per-tile culling, three levels of detail by size on screen, `amount` and `setAmount`, and shadow budgets from the lighting kit.
 - **Wind (`directed-desert/wind`)** — `createDuneWind`: a plume of sand off every brink, drawn as a small volume that glows against the sun; sand streaming along the ground in gusts; a puff of dust at each of the walker's steps. One `setStrength`, from calm to gale.
 - **Horizon and decals** — `directed-desert/horizon` (`createDuneHorizon`: a hazy escarpment 11 km out) and `directed-desert/tracks` (`createFootprints`: footprint decals along a path).
+- **Shader warm-up** — `directed-desert/warmup` (`warmRender`): draws the first frames with every add-on mesh shown, so shaders compile behind the loading screen and not as stalls mid-walk.
 - **Lighting kits (`directed-desert/lighting/*`)** — lighting is a plugin with a [small contract](lighting/README.md), and the terrain never imports one:
   - `lighting/directed` wraps [directed-lighting](https://github.com/directed-games/directed-lighting): physical sky, a day that runs through dusk into a starlit night, heat haze, fog and god rays, sandstorms, six tiers of shadow quality.
   - `lighting/basic` is plain three.js lights and fog.
@@ -97,6 +100,8 @@ Released under the [MIT License](LICENSE): free to use, change, and ship in comm
 The grain glints, the walker's trail and the shade at the walker's feet follow techniques from mrdoob's Codevember 2026, day 19 ("Erosion", MIT), re-implemented here; the glints also owe to John Edwards' "Sand Rendering in Journey" (GDC 2013). The dune physics follows Kroy, Sauermann & Herrmann (2002) and the later work cited in [INTEGRATION.md](INTEGRATION.md#physical-constants).
 
 ## Running the Demo & Tests
+
+Walk the desert live at [directedgames.com/packages/directed-desert/](https://directedgames.com/packages/directed-desert/), or run it locally:
 
 ```sh
 npm install
